@@ -1,3 +1,13 @@
+fylix (0.3.0-1) unstable; urgency=medium
+
+  * Full right-click menu with Open With, cut/copy/paste, duplicate,
+    compress, extract, terminal and properties.
+  * Archive extraction (RAR, ZIP, 7z, TAR, ...) and compression.
+  * Background copy/move with progress, conflict dialog, drag and drop.
+  * Mouse back/forward buttons.
+
+ -- Fylix File Manager contributors <maintainers@fylix.invalid>  Mon, 30 Nov 2026 19:30:00 +0100
+
 fylix (0.2.0-1) unstable; urgency=medium
 
   * New interface: full-height sidebar, header bar with breadcrumbs, own

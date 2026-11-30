@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "filesystem/DirectoryModel.h"
+#include "filesystem/Jobs.h"
 #include "filesystem/PathUtils.h"
 #include "platform/WindowEffects.h"
 #include "themes/ThemeManager.h"
@@ -14,6 +15,7 @@
 #include <QAbstractItemView>
 #include <QAction>
 #include <QActionGroup>
+#include <QApplication>
 #include <QCloseEvent>
 #include <QDir>
 #include <QFileInfo>
@@ -24,6 +26,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QProgressBar>
 #include <QSettings>
 #include <QShortcut>
 #include <QSignalBlocker>
@@ -104,6 +107,11 @@ MainWindow::MainWindow(const QStringList& initialPaths, QWidget* parent) : QMain
     }
 
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this]() { update(); });
+
+    // Mouse side buttons (back/forward on gaming and office mice) navigate
+    // wherever the pointer is in the window. Watching the application is
+    // needed because the file views otherwise treat them as normal clicks.
+    qApp->installEventFilter(this);
 
     updateWindowTitle();
 }
@@ -359,8 +367,33 @@ void MainWindow::setupInterface() {
     m_statusLabel->setObjectName(QStringLiteral("statusLabel"));
     m_freeSpaceLabel = new QLabel(statusBar);
     m_freeSpaceLabel->setObjectName(QStringLiteral("freeSpaceLabel"));
+
+    // Background jobs (copying, extracting, ...): label, thin bar, cancel.
+    m_jobPanel = new QWidget(statusBar);
+    m_jobPanel->setObjectName(QStringLiteral("jobPanel"));
+    auto* jobLayout = new QHBoxLayout(m_jobPanel);
+    jobLayout->setContentsMargins(0, 0, 0, 0);
+    jobLayout->setSpacing(6);
+    m_jobLabel = new QLabel(m_jobPanel);
+    m_jobLabel->setObjectName(QStringLiteral("jobLabel"));
+    m_jobProgress = new QProgressBar(m_jobPanel);
+    m_jobProgress->setObjectName(QStringLiteral("jobProgress"));
+    m_jobProgress->setTextVisible(false);
+    m_jobProgress->setFixedWidth(140);
+    m_jobCancel = new QToolButton(m_jobPanel);
+    m_jobCancel->setObjectName(QStringLiteral("jobCancel"));
+    m_jobCancel->setIcon(Icons::icon(Icons::Name::Close));
+    m_jobCancel->setIconSize(QSize(12, 12));
+    m_jobCancel->setAutoRaise(true);
+    m_jobCancel->setToolTip(QStringLiteral("Cancel"));
+    jobLayout->addWidget(m_jobLabel);
+    jobLayout->addWidget(m_jobProgress);
+    jobLayout->addWidget(m_jobCancel);
+    m_jobPanel->hide();
+
     statusLayout->addWidget(m_statusLabel);
     statusLayout->addStretch(1);
+    statusLayout->addWidget(m_jobPanel);
     statusLayout->addWidget(m_freeSpaceLabel);
     contentLayout->addWidget(statusBar);
 
@@ -437,6 +470,23 @@ void MainWindow::setupConnections() {
     connect(m_sidebar, &Sidebar::locationActivated, this, [this](const QString& path) {
         if (BrowserTab* tab = currentBrowserTab()) {
             tab->navigateTo(path);
+        }
+    });
+
+    JobManager& jobs = JobManager::instance();
+    connect(&jobs, &JobManager::jobStarted, this, &MainWindow::updateJobPanel);
+    connect(&jobs, &JobManager::jobProgress, this, &MainWindow::updateJobPanel);
+    connect(&jobs, &JobManager::jobFinished, this, [this](Job* job) {
+        updateJobPanel();
+        updateFreeSpace();
+        if (!job->wasCancelled() && !job->errors().isEmpty() && isActiveWindow()) {
+            reportJobErrors(job->title(), job->errors());
+        }
+    });
+    connect(m_jobCancel, &QToolButton::clicked, this, []() {
+        const QList<Job*> active = JobManager::instance().activeJobs();
+        if (!active.isEmpty()) {
+            active.constFirst()->cancel();
         }
     });
 
@@ -528,6 +578,8 @@ BrowserTab* MainWindow::createTab(const QString& path) {
             updateStatus();
         }
     });
+    browser->setViewActions({m_viewIconsAction, m_viewDetailsAction, m_viewCompactAction},
+                            m_hiddenFilesAction);
     connect(browser, &FileBrowser::openInNewTabRequested, this, [this](const QString& folder) {
         const int previous = m_tabs->currentIndex();
         createTab(folder);
@@ -576,6 +628,23 @@ void MainWindow::closeTab(int index) {
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    const QEvent::Type type = event->type();
+    if ((type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease ||
+         type == QEvent::MouseButtonDblClick) &&
+        watched->isWidgetType()) {
+        const auto* mouseEvent = static_cast<QMouseEvent*>(event);
+        const Qt::MouseButton button = mouseEvent->button();
+        if ((button == Qt::BackButton || button == Qt::ForwardButton) &&
+            static_cast<QWidget*>(watched)->window() == this) {
+            // Act on press; swallow the release and double-click too so no
+            // view ever treats a side button as a normal click.
+            if (type == QEvent::MouseButtonPress) {
+                (button == Qt::BackButton ? m_backAction : m_forwardAction)->trigger();
+            }
+            return true;
+        }
+    }
+
     // Middle-click closes a tab, as in browsers.
     if (watched == m_tabs->tabBar() && event->type() == QEvent::MouseButtonRelease) {
         const auto* mouseEvent = static_cast<QMouseEvent*>(event);
@@ -603,6 +672,48 @@ void MainWindow::updateStatus() {
     if (BrowserTab* tab = currentBrowserTab()) {
         m_statusLabel->setText(tab->browser()->statusText());
     }
+}
+
+void MainWindow::updateJobPanel() {
+    const QList<Job*> active = JobManager::instance().activeJobs();
+    if (active.isEmpty()) {
+        m_jobPanel->hide();
+        return;
+    }
+    const Job* job = active.constFirst();
+    QString text = job->title();
+    if (!job->detail().isEmpty()) {
+        text += QStringLiteral(" · ") + job->detail();
+    }
+    if (active.size() > 1) {
+        text += QStringLiteral("  (+%1 more)").arg(active.size() - 1);
+    }
+    m_jobLabel->setText(m_jobLabel->fontMetrics().elidedText(text, Qt::ElideMiddle, 420));
+    m_jobLabel->setToolTip(text);
+    if (job->percent() < 0) {
+        m_jobProgress->setRange(0, 0); // busy indicator
+    } else {
+        m_jobProgress->setRange(0, 100);
+        m_jobProgress->setValue(job->percent());
+    }
+    m_jobPanel->show();
+}
+
+void MainWindow::reportJobErrors(const QString& title, const QStringList& errors) {
+    auto* box = new QMessageBox(
+        QMessageBox::Warning,
+        QStringLiteral("Problem While %1").arg(title.section(QLatin1Char(' '), 0, 0)),
+        title,
+        QMessageBox::Ok,
+        this);
+    const QStringList shown = errors.mid(0, 12);
+    QString details = shown.join(QLatin1Char('\n'));
+    if (errors.size() > shown.size()) {
+        details += QStringLiteral("\n… and %1 more").arg(errors.size() - shown.size());
+    }
+    box->setInformativeText(details);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
 }
 
 void MainWindow::updateFreeSpace() {
@@ -787,6 +898,22 @@ void MainWindow::showEvent(QShowEvent* event) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if (!JobManager::instance().activeJobs().isEmpty()) {
+        const QMessageBox::StandardButton answer = QMessageBox::question(
+            this,
+            QStringLiteral("Operations Still Running"),
+            QStringLiteral(
+                "Files are still being copied, moved or extracted. Stop them and close Fylix?"),
+            QMessageBox::Yes | QMessageBox::Cancel,
+            QMessageBox::Cancel);
+        if (answer != QMessageBox::Yes) {
+            event->ignore();
+            return;
+        }
+        JobManager::instance().cancelAll();
+        JobManager::instance().waitForIdle(10000);
+    }
+
     QSettings settings;
     settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
     settings.setValue(QStringLiteral("window/splitter"), m_splitter->saveState());

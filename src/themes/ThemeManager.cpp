@@ -256,6 +256,7 @@ QMenu::icon { padding-left: 8px; }
 QMenu::separator { height: 1px; background-color: @border; margin: 5px 8px; }
 
 QDialog, QMessageBox, QInputDialog { background-color: @surface; }
+QDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }
 QDialog QLabel, QMessageBox QLabel { color: @text; background: transparent; }
 QLabel#hint { color: @muted; }
 QLabel#sectionTitle { color: @muted; font-weight: 600; }
@@ -267,6 +268,29 @@ QPushButton {
 QPushButton:hover { background-color: @pressed; }
 QPushButton:default { color: @onAccent; background-color: @accent; border: 1px solid @accent; }
 QPushButton:default:hover { background-color: @accentHover; }
+
+QComboBox {
+    color: @text; background-color: @field; border: 1px solid @border;
+    border-radius: 8px; padding: 5px 10px;
+}
+QComboBox:focus { border: 1px solid @accent; }
+QComboBox QAbstractItemView {
+    color: @text; background-color: @surface; border: 1px solid @border;
+    selection-background-color: @accentSoft; selection-color: @text; outline: 0;
+}
+QListWidget#appList {
+    color: @text; background-color: @field; border: 1px solid @border;
+    border-radius: 8px; padding: 4px; outline: 0;
+}
+QListWidget#appList::item { padding: 4px; border-radius: 6px; }
+QListWidget#appList::item:selected { color: @text; background-color: @accentSoft; }
+QProgressBar#jobProgress {
+    background-color: @pressed; border: 0; border-radius: 2px;
+    max-height: 4px; min-height: 4px;
+}
+QProgressBar#jobProgress::chunk { background-color: @accent; border-radius: 2px; }
+#statusBar QToolButton#jobCancel { padding: 2px; border-radius: 5px; }
+#statusBar QToolButton#jobCancel:hover { background-color: @pressed; }
 
 QCheckBox { color: @text; spacing: 8px; }
 QCheckBox:disabled { color: @muted; }

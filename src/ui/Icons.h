@@ -41,6 +41,17 @@ enum class Name {
     Rename,
     Copy,
     Info,
+    Cut,
+    Paste,
+    Duplicate,
+    Compress,
+    Extract,
+    Terminal,
+    Apps,
+    Delete,
+    Link,
+    MoveTo,
+    SelectAll,
 };
 
 [[nodiscard]] QIcon icon(Name name);

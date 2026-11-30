@@ -16,8 +16,14 @@ Architecture: any
 Depends:
  ${shlibs:Depends},
  ${misc:Depends},
- libqt6svg6
+ libqt6svg6,
+ libarchive-tools
+Recommends:
+ 7zip
+Suggests:
+ unrar
 Description: modern lightweight Linux file manager
  Fylix is a native Linux file manager built with C++20 and Qt 6 Widgets.
- It provides a graphical interface for browsing files and directories
- without requiring a specific desktop environment.
+ It browses, copies, moves, compresses and extracts files (RAR, ZIP, 7z,
+ TAR and more) without requiring a specific desktop environment, and
+ comes with built-in themes and optional window transparency.

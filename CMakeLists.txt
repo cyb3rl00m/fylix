@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(Fylix
-    VERSION 0.2.0
+    VERSION 0.3.0
     DESCRIPTION "A modern, lightweight Linux file manager"
     LANGUAGES CXX
 )
@@ -41,8 +41,16 @@ add_library(fylix_core STATIC
     src/mainwindow/MainWindow.cpp
     src/mainwindow/MainWindow.h
 
+    src/filesystem/Archive.cpp
+    src/filesystem/Archive.h
     src/filesystem/DirectoryModel.cpp
     src/filesystem/DirectoryModel.h
+    src/filesystem/FileClipboard.cpp
+    src/filesystem/FileClipboard.h
+    src/filesystem/FileOperations.cpp
+    src/filesystem/FileOperations.h
+    src/filesystem/Jobs.cpp
+    src/filesystem/Jobs.h
     src/filesystem/PathUtils.cpp
     src/filesystem/PathUtils.h
 
@@ -57,11 +65,17 @@ add_library(fylix_core STATIC
     src/ui/Icons.h
     src/ui/ItemDelegates.cpp
     src/ui/ItemDelegates.h
+    src/ui/FileDialogs.cpp
+    src/ui/FileDialogs.h
     src/ui/PathBar.cpp
     src/ui/PathBar.h
+    src/ui/PropertiesDialog.cpp
+    src/ui/PropertiesDialog.h
     src/ui/SettingsDialog.cpp
     src/ui/SettingsDialog.h
 
+    src/platform/DesktopApps.cpp
+    src/platform/DesktopApps.h
     src/platform/WindowEffects.cpp
     src/platform/WindowEffects.h
 
@@ -120,6 +134,10 @@ if(BUILD_TESTING)
         tst_sidebar
         tst_mainwindow
         tst_appearance
+        tst_fileoperations
+        tst_archive
+        tst_desktopapps
+        tst_fileactions
         tst_stress
     )
 

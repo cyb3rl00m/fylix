@@ -311,15 +311,13 @@ void FileBrowserTest::trashesEverySelectedItem() {
     browser.selectAll();
     QCOMPARE(browser.selectedPaths().size(), 3);
 
-    QString question;
-    pressMessageBoxButton(QMessageBox::Yes, &question);
+    // Trash is recoverable, so (as in Dolphin) there is no confirmation.
     browser.moveSelectedToTrash();
 
     if (QFileInfo::exists(dir.filePath(QStringLiteral("t0.txt")))) {
         QSKIP("This environment has no usable Trash for the test directory.");
     }
 
-    QCOMPARE(question, QStringLiteral("Move 3 items to Trash?"));
     for (int i = 0; i < 3; ++i) {
         QVERIFY(!QFileInfo::exists(dir.filePath(QStringLiteral("t%1.txt").arg(i))));
     }

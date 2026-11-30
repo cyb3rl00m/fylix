@@ -1,5 +1,8 @@
 #include "TestSupport.h"
+#include "filesystem/Archive.h"
 #include "filesystem/DirectoryModel.h"
+#include "filesystem/FileClipboard.h"
+#include "filesystem/Jobs.h"
 #include "mainwindow/MainWindow.h"
 #include "ui/BrowserTab.h"
 #include "ui/FileBrowser.h"
@@ -10,7 +13,9 @@
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QLineEdit>
+#include <QMenu>
 #include <QRandomGenerator>
 #include <QScrollBar>
 #include <QTabWidget>
@@ -121,13 +126,21 @@ void StressTest::randomOperations() {
 
     QStringList directories = allDirectories();
     int churnCounter = 0;
+    int jobsStarted = 0;
+    int jobsFailed = 0;
+    connect(&JobManager::instance(), &JobManager::jobStarted, this, [&jobsStarted]() {
+        ++jobsStarted;
+    });
+    connect(&JobManager::instance(), &JobManager::jobFinished, this, [&jobsFailed](Job* job) {
+        jobsFailed += job->succeeded() ? 0 : 1;
+    });
     QElapsedTimer timer;
     timer.start();
 
     for (int step = 0; step < steps; ++step) {
         BrowserTab* tab = window.currentBrowserTab();
         QVERIFY(tab != nullptr);
-        const int op = random.bounded(14);
+        const int op = random.bounded(19);
         QString context =
             QStringLiteral("step %1 op %2 at %3").arg(step).arg(op).arg(tab->currentPath());
 
@@ -155,6 +168,10 @@ void StressTest::randomOperations() {
             }
             break;
         case 8:
+            if (window.tabWidget()->count() == 1) {
+                // Closing the window with jobs running asks first; let them end.
+                QVERIFY(JobManager::instance().waitForIdle(60000));
+            }
             window.closeTab(random.bounded(window.tabWidget()->count()));
             if (!window.isVisible()) {
                 window.show(); // closing the last tab hides the window; keep going
@@ -197,6 +214,71 @@ void StressTest::randomOperations() {
             tab->refresh();
             break;
         }
+        case 14:
+        case 15:
+        case 16:
+        case 17: {
+            // File operations on up to three random items, running in the
+            // background while the other operations keep going (including
+            // deleting folders underneath them).
+            FileBrowser* browser = tab->browser();
+            if (!tab->currentPath().startsWith(QDir::cleanPath(m_root.path())) ||
+                directories.size() > 400) {
+                break;
+            }
+            QAbstractItemView* view = browser->activeView();
+            const QModelIndex root = view->rootIndex();
+            const int rows = browser->model()->rowCount(root);
+            if (rows == 0) {
+                break;
+            }
+            view->clearSelection();
+            for (int i = 0; i < 1 + int(random.bounded(3)); ++i) {
+                view->selectionModel()->select(
+                    browser->model()->index(int(random.bounded(rows)), 0, root),
+                    QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            }
+            QMenu menu;
+            browser->populateContextMenu(&menu, random.bounded(2) == 0);
+            // The model can still list folders that case 13 just deleted;
+            // pasting those would (rightly) show a warning dialog.
+            bool allExist = !browser->selectedPaths().isEmpty();
+            for (const QString& path : browser->selectedPaths()) {
+                allExist = allExist && QFileInfo::exists(path);
+            }
+            if (!allExist) {
+                break;
+            }
+
+            if (op == 14) {
+                browser->duplicateSelected();
+            } else if (op == 15) {
+                // Paste into a brand-new folder so no conflict dialog appears.
+                const QString target =
+                    m_root.path() + QStringLiteral("/paste%1").arg(++churnCounter);
+                QDir().mkpath(target);
+                FileClipboard::put(browser->selectedPaths(), random.bounded(2) == 0);
+                browser->pasteInto(target);
+            } else if (op == 16) {
+                browser->compressSelected(Archive::Format::Zip);
+            } else {
+                QStringList archives;
+                for (const QString& path : browser->selectedPaths()) {
+                    if (Archive::isArchive(path)) {
+                        archives.append(path);
+                    }
+                }
+                if (!archives.isEmpty()) {
+                    browser->extractSelected(random.bounded(2) == 0);
+                }
+            }
+            directories = allDirectories();
+            break;
+        }
+        case 18:
+            JobManager::instance().waitForIdle(20000);
+            directories = allDirectories();
+            break;
         }
 
         QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
@@ -212,6 +294,11 @@ void StressTest::randomOperations() {
         }
     }
 
+    QVERIFY(JobManager::instance().waitForIdle(60000));
+    // Failures are expected (folders are deleted under running jobs); they
+    // must simply end cleanly.
+    qInfo("stress: %d background jobs, %d ended with errors", jobsStarted, jobsFailed);
+    QVERIFY(jobsStarted > 0);
     qInfo("stress: finished %d steps in %lld ms with %d tabs open",
           steps,
           timer.elapsed(),
@@ -331,6 +418,17 @@ void StressTest::largeFolderStaysFast() {
           count,
           loadMs,
           timer.elapsed());
+
+    // Right-clicking 20,000 selected files must open the menu promptly.
+    timer.restart();
+    {
+        QMenu menu;
+        browser->populateContextMenu(&menu, true);
+        QVERIFY(!menu.actions().isEmpty());
+    }
+    const qint64 menuMs = timer.elapsed();
+    qInfo("large folder: context menu for %d selected files built in %lld ms", count, menuMs);
+    QVERIFY2(menuMs < 1500, "building the context menu for a huge selection is too slow");
 }
 
 QTEST_MAIN(StressTest)

@@ -206,6 +206,67 @@ void drawGlyph(QPainter& p, Name name) {
         line(12, 11, 12, 16.5);
         line(12, 7.6, 12, 7.8);
         break;
+    case Name::Cut:
+        circle(6, 6, 2.8);
+        circle(6, 18, 2.8);
+        line(20, 4, 8.1, 15.9);
+        line(14.5, 14.5, 20, 20);
+        line(8.1, 8.1, 12, 12);
+        break;
+    case Name::Paste:
+        roundRect(5, 4.5, 14, 16.5, 2);
+        roundRect(8.5, 2.5, 7, 4, 1.2);
+        break;
+    case Name::Duplicate:
+        roundRect(8, 8, 12, 12, 2);
+        poly({{16, 8}, {16, 5}, {15, 4}, {5, 4}, {4, 5}, {4, 15}, {5, 16}, {8, 16}});
+        line(14, 11, 14, 17);
+        line(11, 14, 17, 14);
+        break;
+    case Name::Compress:
+        poly({{5, 11}, {5, 19}, {6, 20}, {18, 20}, {19, 19}, {19, 11}});
+        line(3.5, 11, 20.5, 11);
+        line(12, 3, 12, 15.5);
+        poly({{8.5, 12}, {12, 15.5}, {15.5, 12}});
+        break;
+    case Name::Extract:
+        poly({{5, 11}, {5, 19}, {6, 20}, {18, 20}, {19, 19}, {19, 11}});
+        line(3.5, 11, 8.5, 11);
+        line(15.5, 11, 20.5, 11);
+        line(12, 16, 12, 3.5);
+        poly({{8.5, 7}, {12, 3.5}, {15.5, 7}});
+        break;
+    case Name::Terminal:
+        roundRect(3, 4.5, 18, 15, 2.5);
+        poly({{7, 9.5}, {10, 12}, {7, 14.5}});
+        line(12.5, 15, 16.5, 15);
+        break;
+    case Name::Apps:
+        roundRect(4, 4, 6.5, 6.5, 3.25);
+        roundRect(13.5, 4, 6.5, 6.5, 3.25);
+        roundRect(4, 13.5, 6.5, 6.5, 3.25);
+        roundRect(13.5, 13.5, 6.5, 6.5, 3.25);
+        break;
+    case Name::Delete:
+        line(4, 6.5, 20, 6.5);
+        poly({{9, 6.5}, {9, 4}, {15, 4}, {15, 6.5}});
+        poly({{6, 6.5}, {7, 20}, {17, 20}, {18, 6.5}});
+        line(9.8, 10.8, 14.2, 15.2);
+        line(14.2, 10.8, 9.8, 15.2);
+        break;
+    case Name::Link:
+        roundRect(2.5, 8.5, 11, 7, 3.5);
+        roundRect(10.5, 8.5, 11, 7, 3.5);
+        break;
+    case Name::MoveTo:
+        folder();
+        line(8, 13.5, 15.5, 13.5);
+        poly({{12.5, 10.5}, {15.5, 13.5}, {12.5, 16.5}});
+        break;
+    case Name::SelectAll:
+        roundRect(4, 4, 16, 16, 3);
+        poly({{8, 12}, {11, 15}, {16, 9}});
+        break;
     }
 
     p.drawPath(path);

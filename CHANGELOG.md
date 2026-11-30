@@ -5,6 +5,37 @@ All notable changes to Fylix are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-11-30
+
+### Added
+
+- A full right-click menu: Open with the default app, Open With (all installed apps that handle
+  the file, plus "Other Application…" which can set a new default), Cut, Copy, Copy Location,
+  Paste, Paste Into Folder, Duplicate Here, Rename, Move to Trash, Delete Permanently (with Shift),
+  Move to New Folder, Compress, Extract, Open Terminal Here and Properties. The background menu has
+  Create New, Paste, Select All, View, Open Terminal Here, Refresh and Properties.
+- Archive extraction for RAR, ZIP, 7z, TAR (gz/xz/zst/bz2/lz4), single compressed files, ISO, CAB,
+  DEB, RPM and more, through unrar, 7-Zip, bsdtar, GNU tar, unzip and the usual compressors.
+  "Extract Here" never scatters files or overwrites anything; password-protected archives ask for
+  the password.
+- Compression to ZIP, TAR.GZ, TAR.XZ, TAR.ZST and 7z, with optional AES-256 password for ZIP and 7z.
+- Copy, cut and paste of files, compatible with Dolphin, Nautilus, Thunar and Nemo. Copies and moves
+  run in the background with a progress bar and a cancel button; copies use the kernel's
+  copy_file_range (instant reflinks on btrfs and XFS) and keep permissions, times and symlinks.
+- A dialog for existing names: Replace (or Merge for folders), Skip or Keep Both, optionally for all.
+- Drag and drop into folders and views: Ctrl copies, Shift moves, Ctrl+Shift links, no key asks.
+- Mouse back and forward buttons navigate, anywhere in the window.
+- A Properties dialog with type, location, default app, size counted in the background, dates,
+  owner, free space and editable permissions.
+- Shortcuts: Ctrl+C/X/V, Ctrl+D, Ctrl+Alt+C, Shift+Delete, Alt+Enter, Shift+F4.
+- New test suites for file operations, archives, desktop applications and the file actions.
+
+### Changed
+
+- Move to Trash no longer asks for confirmation (the Trash can be undone); if a drive has no Trash,
+  Fylix offers to delete permanently instead.
+- Dialog buttons no longer show icons.
+
 ## [0.2.0] - 2026-11-30
 
 ### Changed

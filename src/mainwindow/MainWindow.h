@@ -8,6 +8,7 @@ class QAction;
 class QActionGroup;
 class QLabel;
 class QLineEdit;
+class QProgressBar;
 class QSplitter;
 class QTabWidget;
 class QToolButton;
@@ -70,6 +71,8 @@ class MainWindow final : public QMainWindow {
     void setShowHiddenForAllTabs(bool enabled);
     void applyBlur();
     void focusCurrentView();
+    void updateJobPanel();
+    void reportJobErrors(const QString& title, const QStringList& errors);
 
     QSplitter* m_splitter = nullptr;
     QWidget* m_sidebarPanel = nullptr;
@@ -80,6 +83,10 @@ class MainWindow final : public QMainWindow {
     PathBar* m_pathBar = nullptr;
     QLabel* m_statusLabel = nullptr;
     QLabel* m_freeSpaceLabel = nullptr;
+    QWidget* m_jobPanel = nullptr;
+    QLabel* m_jobLabel = nullptr;
+    QProgressBar* m_jobProgress = nullptr;
+    QToolButton* m_jobCancel = nullptr;
 
     QAction* m_backAction = nullptr;
     QAction* m_forwardAction = nullptr;

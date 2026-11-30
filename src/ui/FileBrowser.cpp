@@ -1,17 +1,27 @@
 #include "FileBrowser.h"
 
 #include "filesystem/DirectoryModel.h"
+#include "filesystem/FileClipboard.h"
+#include "filesystem/Jobs.h"
 #include "filesystem/PathUtils.h"
+#include "platform/DesktopApps.h"
 #include "themes/ThemeManager.h"
+#include "ui/FileDialogs.h"
 #include "ui/Icons.h"
 #include "ui/ItemDelegates.h"
+#include "ui/PropertiesDialog.h"
 
 #include <QAbstractItemView>
 #include <QAction>
 #include <QClipboard>
+#include <QCursor>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHeaderView>
@@ -24,13 +34,45 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMouseEvent>
+#include <QPointer>
+#include <QPushButton>
 #include <QSet>
 #include <QStackedWidget>
 #include <QStorageInfo>
+#include <QTimer>
 #include <QTreeView>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <unistd.h>
+
+namespace {
+
+QString itemsText(qsizetype count) {
+    return count == 1 ? QStringLiteral("1 item") : QStringLiteral("%1 items").arg(count);
+}
+
+QString folderLabel(const QString& path) {
+    const QString name = QFileInfo(path).fileName();
+    return name.isEmpty() ? path : name;
+}
+
+QStringList localPaths(const QMimeData* data) {
+    QStringList paths;
+    if (data == nullptr || !data->hasUrls()) {
+        return paths;
+    }
+    const QList<QUrl> urls = data->urls();
+    for (const QUrl& url : urls) {
+        if (url.isLocalFile()) {
+            paths.append(QDir::cleanPath(url.toLocalFile()));
+        }
+    }
+    return paths;
+}
+
+} // namespace
 
 FileBrowser::FileBrowser(const QString& initialPath, QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("fileBrowser"));
@@ -98,30 +140,70 @@ FileBrowser::FileBrowser(const QString& initialPath, QWidget* parent) : QWidget(
     layout->addWidget(m_viewStack);
 
     // Keyboard actions scoped to this browser so they never fire while the user
-    // is typing in the location bar or another widget.
-    m_renameAction = new QAction(Icons::icon(Icons::Name::Rename), QStringLiteral("Rename"), this);
-    m_renameAction->setShortcut(QKeySequence(Qt::Key_F2));
-    m_renameAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    connect(m_renameAction, &QAction::triggered, this, &FileBrowser::renameSelected);
-    addAction(m_renameAction);
+    // is typing in the location bar or another widget. The same actions appear
+    // in the context menu, which therefore shows their shortcuts.
+    const auto makeAction = [this](Icons::Name icon,
+                                   const QString& text,
+                                   const QList<QKeySequence>& shortcuts,
+                                   void (FileBrowser::*slot)()) {
+        auto* action = new QAction(Icons::icon(icon), text, this);
+        action->setShortcuts(shortcuts);
+        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        connect(action, &QAction::triggered, this, slot);
+        addAction(action);
+        return action;
+    };
 
-    m_trashAction =
-        new QAction(Icons::icon(Icons::Name::Trash), QStringLiteral("Move to Trash"), this);
-    m_trashAction->setShortcut(QKeySequence::Delete);
-    m_trashAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    connect(m_trashAction, &QAction::triggered, this, &FileBrowser::moveSelectedToTrash);
-    addAction(m_trashAction);
+    m_cutAction = makeAction(
+        Icons::Name::Cut, QStringLiteral("Cut"), {QKeySequence::Cut}, &FileBrowser::cutSelected);
+    m_copyAction = makeAction(Icons::Name::Copy,
+                              QStringLiteral("Copy"),
+                              {QKeySequence::Copy},
+                              &FileBrowser::copySelected);
+    m_pasteAction = makeAction(
+        Icons::Name::Paste, QStringLiteral("Paste"), {QKeySequence::Paste}, &FileBrowser::paste);
+    m_copyLocationAction = makeAction(Icons::Name::Link,
+                                      QStringLiteral("Copy Location"),
+                                      {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C)},
+                                      &FileBrowser::copyLocation);
+    m_duplicateAction = makeAction(Icons::Name::Duplicate,
+                                   QStringLiteral("Duplicate Here"),
+                                   {QKeySequence(Qt::CTRL | Qt::Key_D)},
+                                   &FileBrowser::duplicateSelected);
+    m_renameAction = makeAction(Icons::Name::Rename,
+                                QStringLiteral("Rename…"),
+                                {QKeySequence(Qt::Key_F2)},
+                                &FileBrowser::renameSelected);
+    m_trashAction = makeAction(Icons::Name::Trash,
+                               QStringLiteral("Move to Trash"),
+                               {QKeySequence::Delete},
+                               &FileBrowser::moveSelectedToTrash);
+    m_deleteAction = makeAction(Icons::Name::Delete,
+                                QStringLiteral("Delete Permanently"),
+                                {QKeySequence(Qt::SHIFT | Qt::Key_Delete)},
+                                &FileBrowser::deleteSelectedPermanently);
+    m_propertiesAction =
+        makeAction(Icons::Name::Info,
+                   QStringLiteral("Properties"),
+                   {QKeySequence(Qt::ALT | Qt::Key_Return), QKeySequence(Qt::ALT | Qt::Key_Enter)},
+                   &FileBrowser::showProperties);
+    m_terminalAction = makeAction(Icons::Name::Terminal,
+                                  QStringLiteral("Open Terminal Here"),
+                                  {QKeySequence(Qt::SHIFT | Qt::Key_F4)},
+                                  &FileBrowser::openTerminal);
 
     const QList<QAbstractItemView*> views = {m_iconView, m_detailsView, m_compactView};
 
     for (QAbstractItemView* view : views) {
         view->setSelectionMode(QAbstractItemView::ExtendedSelection);
-        // Renaming goes through the validated dialog; inline editing and dropping
-        // onto the view (which would silently move files) are disabled. Dragging
-        // out stays enabled so folders can be dropped onto the sidebar.
+        // Renaming goes through the validated dialog. Drops are handled by
+        // FileBrowser itself (see handleDragEvent): files are copied or moved
+        // in the background with conflict checks, never by the model.
         view->setEditTriggers(QAbstractItemView::NoEditTriggers);
         view->setDragEnabled(true);
-        view->setDragDropMode(QAbstractItemView::DragOnly);
+        view->setDragDropMode(QAbstractItemView::DragDrop);
+        view->setDefaultDropAction(Qt::CopyAction);
+        view->viewport()->setAcceptDrops(true);
 
         // The window paints the background (it may be translucent); views only
         // draw items. Mouse tracking enables hover highlights.
@@ -148,6 +230,7 @@ FileBrowser::FileBrowser(const QString& initialPath, QWidget* parent) : QWidget(
 
     connect(m_model, &QFileSystemModel::directoryLoaded, this, [this](const QString& loadedPath) {
         if (QDir::cleanPath(loadedPath) == QDir::cleanPath(m_currentPath)) {
+            applyPendingSelection();
             emit contentsChanged();
         }
     });
@@ -158,6 +241,11 @@ FileBrowser::FileBrowser(const QString& initialPath, QWidget* parent) : QWidget(
         }
     };
     connect(m_model, &QAbstractItemModel::rowsInserted, this, notifyIfRoot);
+    connect(m_model, &QAbstractItemModel::rowsInserted, this, [this]() {
+        if (!m_pendingSelection.isEmpty()) {
+            applyPendingSelection();
+        }
+    });
     connect(m_model, &QAbstractItemModel::rowsRemoved, this, notifyIfRoot);
     connect(m_model, &QAbstractItemModel::modelReset, this, &FileBrowser::contentsChanged);
     connect(m_model, &QAbstractItemModel::layoutChanged, this, &FileBrowser::contentsChanged);
@@ -206,6 +294,7 @@ bool FileBrowser::setDirectory(const QString& path) {
     }
 
     m_currentPath = resolvedPath;
+    m_pendingSelection.clear();
     m_model->setRootPath(m_currentPath);
     applyRootIndex();
 
@@ -271,6 +360,8 @@ void FileBrowser::refresh() {
     emit contentsChanged();
 }
 
+// --- opening -----------------------------------------------------------------
+
 void FileBrowser::handleActivation(const QModelIndex& index) {
     if (!index.isValid()) {
         return;
@@ -283,12 +374,109 @@ void FileBrowser::handleActivation(const QModelIndex& index) {
         return;
     }
 
-    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(info.absoluteFilePath()))) {
+    const QString path = info.absoluteFilePath();
+    const DesktopApp app = DesktopApps::defaultFor(DesktopApps::mimeTypeOf(path));
+    if (app.isValid()) {
+        QString error;
+        if (DesktopApps::launch(app, {path}, &error)) {
+            return;
+        }
+    }
+
+    // No application for archives: extracting them is the useful default.
+    if (!app.isValid() && Archive::isArchive(path) && !Archive::extractorFor(path).isEmpty()) {
+        startExtraction({path}, m_currentPath, false);
+        return;
+    }
+
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path))) {
         QMessageBox::warning(
             this,
             QStringLiteral("Unable to Open File"),
-            QStringLiteral("The default desktop application could not open this file."));
+            QStringLiteral("No application is set up to open \"%1\". Use Open With to pick one.")
+                .arg(info.fileName()));
     }
+}
+
+void FileBrowser::openSelected() {
+    QAbstractItemView* view = activeView();
+    const QStringList paths = selectedPaths();
+    if (view == nullptr || paths.isEmpty()) {
+        return;
+    }
+    if (paths.size() == 1) {
+        handleActivation(m_model->index(paths.constFirst()));
+        return;
+    }
+    // Several files: open them together with the default app of the first.
+    QStringList files;
+    for (const QString& path : paths) {
+        if (QFileInfo(path).isDir()) {
+            emit openInNewTabRequested(path);
+        } else {
+            files.append(path);
+        }
+    }
+    if (!files.isEmpty()) {
+        const DesktopApp app = DesktopApps::defaultFor(DesktopApps::mimeTypeOf(files.constFirst()));
+        if (app.isValid()) {
+            DesktopApps::launch(app, files);
+        } else {
+            for (const QString& file : files) {
+                QDesktopServices::openUrl(QUrl::fromLocalFile(file));
+            }
+        }
+    }
+}
+
+void FileBrowser::openSelectedWith(const DesktopApp& app) {
+    const QStringList paths = selectedPaths();
+    QString error;
+    if (!paths.isEmpty() && !DesktopApps::launch(app, paths, &error)) {
+        QMessageBox::warning(this, QStringLiteral("Unable to Open"), error);
+    }
+}
+
+void FileBrowser::openSelectedWithOther() {
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty()) {
+        return;
+    }
+    OpenWithDialog dialog(paths, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    QString error;
+    bool ok = false;
+    if (!dialog.customCommand().isEmpty()) {
+        ok = DesktopApps::launchCommand(dialog.customCommand(), paths, &error);
+    } else {
+        const DesktopApp app = dialog.selectedApp();
+        ok = DesktopApps::launch(app, paths, &error);
+        if (ok && dialog.rememberChoice()) {
+            DesktopApps::setDefault(dialog.mimeType(), app.id);
+        }
+    }
+    if (!ok) {
+        QMessageBox::warning(this, QStringLiteral("Unable to Open"), error);
+    }
+}
+
+void FileBrowser::openTerminal() {
+    const QString selected = selectedPath();
+    const QString directory =
+        !selected.isEmpty() && QFileInfo(selected).isDir() ? selected : m_currentPath;
+    QString error;
+    if (!DesktopApps::openTerminal(directory, &error)) {
+        QMessageBox::warning(this, QStringLiteral("Unable to Open Terminal"), error);
+    }
+}
+
+// --- context menu ------------------------------------------------------------
+
+void FileBrowser::setViewActions(const QList<QAction*>& viewModes, QAction* showHidden) {
+    m_viewModeActions = viewModes;
+    m_showHiddenAction = showHidden;
 }
 
 void FileBrowser::showContextMenu(QAbstractItemView* view, const QPoint& position) {
@@ -297,72 +485,774 @@ void FileBrowser::showContextMenu(QAbstractItemView* view, const QPoint& positio
         view->selectionModel()->select(
             clickedIndex, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
         view->setCurrentIndex(clickedIndex);
+    } else if (!clickedIndex.isValid()) {
+        view->clearSelection();
     }
 
     QMenu menu(this);
     ThemeManager::prepareMenu(&menu);
+    populateContextMenu(&menu, clickedIndex.isValid());
+    menu.exec(view->viewport()->mapToGlobal(position));
 
-    if (clickedIndex.isValid()) {
-        const QStringList selected = selectedPaths();
-        const qsizetype selectedCount = selected.size();
-        const bool singleFolder = selectedCount == 1 && QFileInfo(selected.constFirst()).isDir();
+    // Menu-only states must not leak into the keyboard shortcuts.
+    for (QAction* action : {m_cutAction,
+                            m_copyAction,
+                            m_pasteAction,
+                            m_copyLocationAction,
+                            m_duplicateAction,
+                            m_renameAction,
+                            m_trashAction,
+                            m_deleteAction,
+                            m_propertiesAction,
+                            m_terminalAction}) {
+        action->setEnabled(true);
+    }
+    m_pasteAction->setText(QStringLiteral("Paste"));
+}
 
-        QAction* openAction =
-            menu.addAction(Icons::icon(Icons::Name::Open), QStringLiteral("Open"));
-        QAction* newTabAction = nullptr;
-        if (singleFolder) {
-            newTabAction =
-                menu.addAction(Icons::icon(Icons::Name::NewTab), QStringLiteral("Open in New Tab"));
+void FileBrowser::populateContextMenu(QMenu* menu, bool onItems) {
+    const bool canWriteHere = QFileInfo(m_currentPath).isWritable();
+    const FileClipboard::Contents clipboard = FileClipboard::current();
+    const bool clipboardHasFiles = !clipboard.paths.isEmpty();
+    m_pasteAction->setText(clipboardHasFiles && clipboard.paths.size() > 1
+                               ? QStringLiteral("Paste %1 Items").arg(clipboard.paths.size())
+                               : QStringLiteral("Paste"));
+
+    if (!onItems) {
+        // --- folder background ---
+        QMenu* create =
+            menu->addMenu(Icons::icon(Icons::Name::NewFile), QStringLiteral("Create New"));
+        ThemeManager::prepareMenu(create);
+        QAction* newFolder =
+            create->addAction(Icons::icon(Icons::Name::NewFolder), QStringLiteral("Folder…"));
+        newFolder->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N));
+        connect(newFolder, &QAction::triggered, this, &FileBrowser::createFolder);
+        QAction* newFile =
+            create->addAction(Icons::icon(Icons::Name::File), QStringLiteral("Empty File…"));
+        connect(newFile, &QAction::triggered, this, &FileBrowser::createEmptyFile);
+        create->setEnabled(canWriteHere);
+
+        menu->addAction(m_pasteAction);
+        m_pasteAction->setEnabled(clipboardHasFiles && canWriteHere);
+        menu->addSeparator();
+
+        QAction* selectAllAction =
+            menu->addAction(Icons::icon(Icons::Name::SelectAll), QStringLiteral("Select All"));
+        selectAllAction->setShortcut(QKeySequence::SelectAll);
+        connect(selectAllAction, &QAction::triggered, this, &FileBrowser::selectAll);
+
+        if (!m_viewModeActions.isEmpty() || m_showHiddenAction != nullptr) {
+            QMenu* viewMenu = menu->addMenu(Icons::icon(Icons::Name::Grid), QStringLiteral("View"));
+            ThemeManager::prepareMenu(viewMenu);
+            viewMenu->addActions(m_viewModeActions);
+            if (m_showHiddenAction != nullptr) {
+                viewMenu->addSeparator();
+                viewMenu->addAction(m_showHiddenAction);
+            }
         }
-        menu.addSeparator();
-        menu.addAction(m_renameAction);
-        m_renameAction->setEnabled(selectedCount == 1);
-        menu.addAction(m_trashAction);
-        m_trashAction->setEnabled(selectedCount > 0);
+        menu->addSeparator();
+        menu->addAction(m_terminalAction);
+        QAction* refreshAction =
+            menu->addAction(Icons::icon(Icons::Name::Refresh), QStringLiteral("Refresh"));
+        refreshAction->setShortcut(QKeySequence(Qt::Key_F5));
+        connect(refreshAction, &QAction::triggered, this, &FileBrowser::refresh);
 
-        menu.addSeparator();
-
-        QAction* copyPathAction = menu.addAction(Icons::icon(Icons::Name::Copy),
-                                                 selectedCount > 1 ? QStringLiteral("Copy Paths")
-                                                                   : QStringLiteral("Copy Path"));
-        QAction* propertiesAction =
-            menu.addAction(Icons::icon(Icons::Name::Info), QStringLiteral("Properties"));
-        propertiesAction->setEnabled(selectedCount == 1);
-
-        QAction* chosenAction = menu.exec(view->viewport()->mapToGlobal(position));
-
-        m_renameAction->setEnabled(true);
-        m_trashAction->setEnabled(true);
-
-        if (chosenAction == openAction) {
-            handleActivation(clickedIndex);
-        } else if (newTabAction != nullptr && chosenAction == newTabAction) {
-            emit openInNewTabRequested(selected.constFirst());
-        } else if (chosenAction == copyPathAction) {
-            copySelectedPaths();
-        } else if (chosenAction == propertiesAction) {
-            showProperties();
-        }
+        menu->addSeparator();
+        // With nothing selected, Properties describes the folder itself.
+        menu->addAction(m_propertiesAction);
         return;
     }
 
-    QAction* newFolderAction =
-        menu.addAction(Icons::icon(Icons::Name::NewFolder), QStringLiteral("New Folder"));
-    QAction* newFileAction =
-        menu.addAction(Icons::icon(Icons::Name::NewFile), QStringLiteral("New Empty File"));
-    QAction* refreshAction =
-        menu.addAction(Icons::icon(Icons::Name::Refresh), QStringLiteral("Refresh"));
+    // --- selected items ---
+    const QStringList selected = selectedPaths();
+    const qsizetype count = selected.size();
+    bool allFolders = count > 0;
+    bool anyFolder = false;
+    bool allArchives = count > 0;
+    bool canExtractAll = count > 0;
+    for (const QString& path : selected) {
+        const QFileInfo info(path);
+        const bool isFolder = info.isDir();
+        allFolders = allFolders && isFolder;
+        anyFolder = anyFolder || isFolder;
+        const bool archive = !isFolder && Archive::isArchive(path);
+        allArchives = allArchives && archive;
+        canExtractAll = canExtractAll && archive && !Archive::extractorFor(path).isEmpty();
+    }
+    const bool singleFolder = count == 1 && allFolders;
+    const bool parentWritable = canWriteHere;
 
-    QAction* chosenAction = menu.exec(view->viewport()->mapToGlobal(position));
+    // Open / Open with <default>.
+    if (allFolders) {
+        QAction* open = menu->addAction(Icons::icon(Icons::Name::Open), QStringLiteral("Open"));
+        connect(open, &QAction::triggered, this, &FileBrowser::openSelected);
+        QAction* newTab = menu->addAction(Icons::icon(Icons::Name::NewTab),
+                                          count == 1 ? QStringLiteral("Open in New Tab")
+                                                     : QStringLiteral("Open in New Tabs"));
+        connect(newTab, &QAction::triggered, this, [this, selected]() {
+            for (const QString& path : selected) {
+                emit openInNewTabRequested(path);
+            }
+        });
+    } else if (!anyFolder) {
+        const DesktopApp preferred =
+            DesktopApps::defaultFor(DesktopApps::mimeTypeOf(selected.constFirst()));
+        if (preferred.isValid()) {
+            QAction* open = menu->addAction(preferred.icon(),
+                                            QStringLiteral("Open with %1").arg(preferred.name));
+            connect(open, &QAction::triggered, this, &FileBrowser::openSelected);
+        } else {
+            QAction* open = menu->addAction(Icons::icon(Icons::Name::Open), QStringLiteral("Open"));
+            connect(open, &QAction::triggered, this, &FileBrowser::openSelected);
+        }
+    }
 
-    if (chosenAction == newFolderAction) {
-        createFolder();
-    } else if (chosenAction == newFileAction) {
-        createEmptyFile();
-    } else if (chosenAction == refreshAction) {
-        refresh();
+    // Open With: for files, and for folders (editors such as VS Code open
+    // folders too). Fylix itself is left out of the folder list.
+    if (allFolders || !anyFolder) {
+        QList<DesktopApp> apps = DesktopApps::forFiles(selected);
+        apps.erase(std::remove_if(apps.begin(),
+                                  apps.end(),
+                                  [](const DesktopApp& app) {
+                                      return app.id.startsWith(QLatin1String("fylix"));
+                                  }),
+                   apps.end());
+        QMenu* openWith =
+            menu->addMenu(Icons::icon(Icons::Name::Apps), QStringLiteral("Open With"));
+        openWith->setObjectName(QStringLiteral("openWithMenu"));
+        ThemeManager::prepareMenu(openWith);
+        for (const DesktopApp& app : apps) {
+            QAction* action = openWith->addAction(app.icon(), app.name);
+            action->setData(app.id);
+            connect(action, &QAction::triggered, this, [this, app]() { openSelectedWith(app); });
+        }
+        if (!apps.isEmpty()) {
+            openWith->addSeparator();
+        }
+        QAction* other = openWith->addAction(QStringLiteral("Other Application…"));
+        connect(other, &QAction::triggered, this, &FileBrowser::openSelectedWithOther);
+    }
+    menu->addSeparator();
+
+    // Clipboard and editing.
+    menu->addAction(m_cutAction);
+    m_cutAction->setEnabled(parentWritable);
+    menu->addAction(m_copyAction);
+    menu->addAction(m_copyLocationAction);
+    if (singleFolder && clipboardHasFiles) {
+        QAction* pasteIntoAction =
+            menu->addAction(Icons::icon(Icons::Name::Paste), QStringLiteral("Paste Into Folder"));
+        pasteIntoAction->setEnabled(QFileInfo(selected.constFirst()).isWritable());
+        const QString folder = selected.constFirst();
+        connect(
+            pasteIntoAction, &QAction::triggered, this, [this, folder]() { pasteInto(folder); });
+    }
+    menu->addAction(m_duplicateAction);
+    m_duplicateAction->setEnabled(parentWritable);
+    menu->addAction(m_renameAction);
+    m_renameAction->setEnabled(count == 1 && parentWritable);
+    menu->addSeparator();
+
+    menu->addAction(m_trashAction);
+    m_trashAction->setEnabled(parentWritable);
+    // As in Dolphin, holding Shift while opening the menu offers deleting
+    // without the Trash (Shift+Delete always works).
+    if (QGuiApplication::queryKeyboardModifiers().testFlag(Qt::ShiftModifier)) {
+        menu->addAction(m_deleteAction);
+        m_deleteAction->setEnabled(parentWritable);
+    }
+    menu->addSeparator();
+
+    QAction* moveToFolder =
+        menu->addAction(Icons::icon(Icons::Name::MoveTo), QStringLiteral("Move to New Folder…"));
+    moveToFolder->setEnabled(parentWritable);
+    connect(moveToFolder, &QAction::triggered, this, &FileBrowser::moveSelectedToNewFolder);
+
+    // Compress.
+    const QList<Archive::Format> formats = Archive::availableFormats();
+    QMenu* compress = menu->addMenu(Icons::icon(Icons::Name::Compress), QStringLiteral("Compress"));
+    compress->setObjectName(QStringLiteral("compressMenu"));
+    ThemeManager::prepareMenu(compress);
+    const QString base = suggestedArchiveName(selected);
+    for (const Archive::Format format : formats) {
+        if (format == Archive::Format::TarXz) {
+            continue; // offered in "Compress to…"
+        }
+        QAction* action = compress->addAction(
+            QStringLiteral("Here as \"%1%2\"").arg(base, Archive::extension(format)));
+        action->setEnabled(parentWritable);
+        connect(action, &QAction::triggered, this, [this, format]() { compressSelected(format); });
+    }
+    compress->addSeparator();
+    QAction* compressTo = compress->addAction(QStringLiteral("Compress to…"));
+    connect(compressTo, &QAction::triggered, this, &FileBrowser::compressSelectedTo);
+    compress->setEnabled(!formats.isEmpty());
+
+    // Extract.
+    if (allArchives) {
+        QMenu* extract =
+            menu->addMenu(Icons::icon(Icons::Name::Extract), QStringLiteral("Extract"));
+        extract->setObjectName(QStringLiteral("extractMenu"));
+        ThemeManager::prepareMenu(extract);
+        if (canExtractAll) {
+            QAction* here = extract->addAction(QStringLiteral("Extract Here"));
+            here->setEnabled(parentWritable);
+            connect(here, &QAction::triggered, this, [this]() { extractSelected(false); });
+            QAction* ownFolder =
+                extract->addAction(count == 1 ? QStringLiteral("Extract to \"%1/\"")
+                                                    .arg(Archive::baseName(selected.constFirst()))
+                                              : QStringLiteral("Extract Each to Its Own Folder"));
+            ownFolder->setEnabled(parentWritable);
+            connect(ownFolder, &QAction::triggered, this, [this]() { extractSelected(true); });
+            extract->addSeparator();
+            QAction* to = extract->addAction(QStringLiteral("Extract to…"));
+            connect(to, &QAction::triggered, this, &FileBrowser::extractSelectedTo);
+        } else {
+            QAction* missing = extract->addAction(Archive::missingToolHint(selected.constFirst()));
+            missing->setEnabled(false);
+        }
+    }
+    menu->addSeparator();
+
+    if (singleFolder) {
+        menu->addAction(m_terminalAction);
+    }
+    menu->addAction(m_propertiesAction);
+}
+
+// --- clipboard and transfers -------------------------------------------------
+
+void FileBrowser::cutSelected() {
+    const QStringList paths = selectedPaths();
+    if (!paths.isEmpty()) {
+        FileClipboard::put(paths, true);
     }
 }
+
+void FileBrowser::copySelected() {
+    const QStringList paths = selectedPaths();
+    if (!paths.isEmpty()) {
+        FileClipboard::put(paths, false);
+    }
+}
+
+void FileBrowser::copyLocation() {
+    const QStringList paths = selectedPaths();
+    QGuiApplication::clipboard()->setText(paths.isEmpty() ? m_currentPath
+                                                          : paths.join(QLatin1Char('\n')));
+}
+
+void FileBrowser::paste() {
+    pasteInto(m_currentPath);
+}
+
+void FileBrowser::pasteInto(const QString& directory) {
+    const FileClipboard::Contents contents = FileClipboard::current();
+    if (contents.paths.isEmpty()) {
+        return;
+    }
+    if (transfer(
+            contents.paths, directory, contents.cut ? FileOps::Mode::Move : FileOps::Mode::Copy) &&
+        contents.cut) {
+        // Cut files can only be pasted once.
+        FileClipboard::clear();
+    }
+}
+
+void FileBrowser::duplicateSelected() {
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty()) {
+        return;
+    }
+    QList<FileOps::Item> items;
+    for (const QString& path : paths) {
+        const QFileInfo info(path);
+        FileOps::Item item;
+        item.source = info.absoluteFilePath();
+        item.target = info.absolutePath() + QLatin1Char('/') +
+                      FileOps::duplicateName(info.absolutePath(), info.fileName());
+        item.conflict = FileOps::Conflict::KeepBoth;
+        items.append(item);
+    }
+    auto* job = new TransferJob(items, FileOps::Mode::Copy);
+    job->setTitle(QStringLiteral("Duplicating %1").arg(itemsText(items.size())));
+    watchJob(job, m_currentPath);
+    JobManager::instance().start(job);
+}
+
+bool FileBrowser::transfer(const QStringList& sources,
+                           const QString& directory,
+                           FileOps::Mode mode) {
+    QStringList existing;
+    for (const QString& source : sources) {
+        if (QFileInfo::exists(source) || QFileInfo(source).isSymLink()) {
+            existing.append(source);
+        }
+    }
+    if (existing.isEmpty()) {
+        QMessageBox::warning(
+            this, QStringLiteral("Nothing to Paste"), QStringLiteral("The files no longer exist."));
+        return false;
+    }
+
+    QList<FileOps::Item> items = FileOps::planTransfer(existing, directory);
+    if (mode == FileOps::Mode::Move) {
+        // Moving an item into the folder it is already in does nothing.
+        items.erase(std::remove_if(items.begin(),
+                                   items.end(),
+                                   [](const FileOps::Item& item) {
+                                       return QFileInfo(item.source).absolutePath() ==
+                                              QFileInfo(item.target).absolutePath();
+                                   }),
+                    items.end());
+        if (items.isEmpty()) {
+            return false;
+        }
+    }
+
+    const QString problem = FileOps::validate(items, mode);
+    if (!problem.isEmpty()) {
+        QMessageBox::warning(this,
+                             mode == FileOps::Mode::Copy ? QStringLiteral("Cannot Copy")
+                                                         : QStringLiteral("Cannot Move"),
+                             problem);
+        return false;
+    }
+
+    if (!ConflictDialog::resolveAll(items, window())) {
+        return false;
+    }
+
+    auto* job = new TransferJob(items, mode);
+    job->setTitle(
+        QStringLiteral("%1 %2 to \"%3\"")
+            .arg(mode == FileOps::Mode::Copy ? QStringLiteral("Copying") : QStringLiteral("Moving"),
+                 itemsText(items.size()),
+                 folderLabel(directory)));
+    watchJob(job, directory);
+    JobManager::instance().start(job);
+    return true;
+}
+
+void FileBrowser::linkInto(const QStringList& sources, const QString& directory) {
+    QStringList created;
+    QStringList failed;
+    for (const QString& source : sources) {
+        const QString name = FileOps::uniqueName(directory, QFileInfo(source).fileName());
+        const QString target = QDir(directory).filePath(name);
+        if (::symlink(QFile::encodeName(source).constData(),
+                      QFile::encodeName(target).constData()) == 0) {
+            created.append(target);
+        } else {
+            failed.append(QFileInfo(source).fileName());
+        }
+    }
+    if (!failed.isEmpty()) {
+        QMessageBox::warning(this,
+                             QStringLiteral("Unable to Create Links"),
+                             QStringLiteral("These links could not be created:\n\n%1")
+                                 .arg(failed.join(QLatin1Char('\n'))));
+    }
+    if (QDir::cleanPath(directory) == m_currentPath) {
+        selectPaths(created);
+    }
+}
+
+void FileBrowser::watchJob(Job* job, const QString& directory) {
+    QPointer<FileBrowser> self(this);
+    const QString target = QDir::cleanPath(directory);
+    connect(job, &Job::finished, this, [self, job, target]() {
+        if (self != nullptr && job->succeeded() && self->m_currentPath == target) {
+            self->selectPaths(job->results());
+        }
+    });
+}
+
+void FileBrowser::moveSelectedToNewFolder() {
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty()) {
+        return;
+    }
+    const QString name =
+        promptForNewName(QStringLiteral("Move to New Folder"),
+                         QStringLiteral("Folder name:"),
+                         FileOps::uniqueName(m_currentPath, QStringLiteral("New Folder")));
+    if (name.isEmpty()) {
+        return;
+    }
+    if (QFileInfo::exists(QDir(m_currentPath).filePath(name))) {
+        QMessageBox::warning(this,
+                             QStringLiteral("Unable to Create Folder"),
+                             QStringLiteral("An item named \"%1\" already exists.").arg(name));
+        return;
+    }
+    if (!QDir(m_currentPath).mkdir(name)) {
+        QMessageBox::warning(this,
+                             QStringLiteral("Unable to Create Folder"),
+                             QStringLiteral("The folder could not be created. Check permissions."));
+        return;
+    }
+    const QString folder = QDir(m_currentPath).filePath(name);
+    transfer(paths, folder, FileOps::Mode::Move);
+    selectPaths({folder});
+}
+
+// --- archives ----------------------------------------------------------------
+
+QString FileBrowser::suggestedArchiveName(const QStringList& paths) const {
+    if (paths.size() == 1) {
+        const QFileInfo info(paths.constFirst());
+        return info.isDir() ? info.fileName() : FileOps::splitName(info.fileName()).first;
+    }
+    return QStringLiteral("Archive");
+}
+
+void FileBrowser::compressSelected(Archive::Format format) {
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty()) {
+        return;
+    }
+    startCompression(
+        paths,
+        QDir(m_currentPath).filePath(suggestedArchiveName(paths) + Archive::extension(format)),
+        format,
+        QString());
+}
+
+void FileBrowser::compressSelectedTo() {
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty()) {
+        return;
+    }
+    CompressDialog dialog(suggestedArchiveName(paths), m_currentPath, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    startCompression(paths, dialog.archivePath(), dialog.format(), dialog.password());
+}
+
+void FileBrowser::startCompression(const QStringList& paths,
+                                   const QString& archive,
+                                   Archive::Format format,
+                                   const QString& password) {
+    ArchiveJob* job = ArchiveJob::compress(paths, archive, format, password);
+    watchJob(job, QFileInfo(archive).absolutePath());
+    JobManager::instance().start(job);
+}
+
+void FileBrowser::extractSelected(bool ownFolder) {
+    QStringList archives;
+    for (const QString& path : selectedPaths()) {
+        if (Archive::isArchive(path)) {
+            archives.append(path);
+        }
+    }
+    startExtraction(archives, m_currentPath, ownFolder);
+}
+
+void FileBrowser::extractSelectedTo() {
+    QStringList archives;
+    for (const QString& path : selectedPaths()) {
+        if (Archive::isArchive(path)) {
+            archives.append(path);
+        }
+    }
+    if (archives.isEmpty()) {
+        return;
+    }
+    const QString destination =
+        QFileDialog::getExistingDirectory(this, QStringLiteral("Extract To"), m_currentPath);
+    if (!destination.isEmpty()) {
+        startExtraction(archives, destination, false);
+    }
+}
+
+void FileBrowser::startExtraction(const QStringList& archives,
+                                  const QString& destination,
+                                  bool ownFolder) {
+    QPointer<QWidget> dialogParent(window());
+    for (const QString& archive : archives) {
+        ArchiveJob* job =
+            ArchiveJob::extract(archive,
+                                destination,
+                                ownFolder ? ArchiveJob::Layout::Folder : ArchiveJob::Layout::Smart);
+        job->setPasswordProvider([dialogParent](const QString& name, bool wrong) {
+            return FileDialogs::askPassword(dialogParent, name, wrong);
+        });
+        watchJob(job, destination);
+        JobManager::instance().start(job);
+    }
+}
+
+// --- drag and drop -----------------------------------------------------------
+
+QString FileBrowser::dropTargetAt(QAbstractItemView* view, const QPoint& position) const {
+    const QModelIndex index = view->indexAt(position);
+    if (index.isValid()) {
+        const QFileInfo info(m_model->filePath(index.siblingAtColumn(0)));
+        if (info.isDir()) {
+            return info.absoluteFilePath();
+        }
+    }
+    return m_currentPath;
+}
+
+bool FileBrowser::handleDragEvent(QAbstractItemView* view, QEvent* event) {
+    switch (event->type()) {
+    case QEvent::DragEnter: {
+        auto* drag = static_cast<QDragEnterEvent*>(event);
+        if (localPaths(drag->mimeData()).isEmpty()) {
+            drag->ignore();
+        } else {
+            drag->acceptProposedAction();
+        }
+        return true;
+    }
+    case QEvent::DragMove: {
+        auto* drag = static_cast<QDragMoveEvent*>(event);
+        const QStringList sources = localPaths(drag->mimeData());
+        const QString target = dropTargetAt(view, drag->position().toPoint());
+        // Never onto one of the dragged folders, nor into a read-only folder.
+        if (sources.isEmpty() || sources.contains(target) || !QFileInfo(target).isWritable()) {
+            drag->ignore();
+        } else {
+            drag->acceptProposedAction();
+        }
+        return true;
+    }
+    case QEvent::Drop: {
+        auto* drop = static_cast<QDropEvent*>(event);
+        const QStringList sources = localPaths(drop->mimeData());
+        const QString target = dropTargetAt(view, drop->position().toPoint());
+        if (sources.isEmpty() || sources.contains(target)) {
+            drop->ignore();
+            return true;
+        }
+        const Qt::KeyboardModifiers modifiers = drop->modifiers();
+        bool sameFolder = true;
+        for (const QString& source : sources) {
+            sameFolder = sameFolder && QFileInfo(source).absolutePath() == QDir::cleanPath(target);
+        }
+        if (sameFolder && !modifiers.testFlag(Qt::ControlModifier)) {
+            // Dropped back where it came from (a short accidental drag).
+            drop->ignore();
+            return true;
+        }
+        Qt::DropAction action = Qt::IgnoreAction;
+        if (modifiers.testFlag(Qt::ControlModifier) && modifiers.testFlag(Qt::ShiftModifier)) {
+            action = Qt::LinkAction;
+        } else if (modifiers.testFlag(Qt::ControlModifier)) {
+            action = Qt::CopyAction;
+        } else if (modifiers.testFlag(Qt::ShiftModifier)) {
+            action = Qt::MoveAction;
+        }
+        // Report "copy" to the source so it never deletes anything itself.
+        drop->setDropAction(Qt::CopyAction);
+        drop->accept();
+        // Act after the drag has fully ended (the menu needs its own loop).
+        QPointer<FileBrowser> self(this);
+        QTimer::singleShot(0, this, [self, sources, target, action]() {
+            if (self != nullptr) {
+                self->dropUrls(sources, target, action);
+            }
+        });
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+void FileBrowser::dropUrls(const QStringList& sources,
+                           const QString& directory,
+                           Qt::DropAction action) {
+    if (action == Qt::IgnoreAction) {
+        // No modifier: ask, like Dolphin.
+        QMenu menu(this);
+        ThemeManager::prepareMenu(&menu);
+        menu.setObjectName(QStringLiteral("dropMenu"));
+        bool sameFolder = true;
+        for (const QString& source : sources) {
+            sameFolder =
+                sameFolder && QFileInfo(source).absolutePath() == QDir::cleanPath(directory);
+        }
+        QAction* move =
+            menu.addAction(Icons::icon(Icons::Name::MoveTo), QStringLiteral("Move Here"));
+        move->setEnabled(!sameFolder);
+        QAction* copy = menu.addAction(Icons::icon(Icons::Name::Copy), QStringLiteral("Copy Here"));
+        QAction* link = menu.addAction(Icons::icon(Icons::Name::Link), QStringLiteral("Link Here"));
+        menu.addSeparator();
+        menu.addAction(Icons::icon(Icons::Name::Close), QStringLiteral("Cancel"));
+        QAction* chosen = menu.exec(QCursor::pos());
+        if (chosen == move) {
+            action = Qt::MoveAction;
+        } else if (chosen == copy) {
+            action = Qt::CopyAction;
+        } else if (chosen == link) {
+            action = Qt::LinkAction;
+        } else {
+            return;
+        }
+    }
+
+    switch (action) {
+    case Qt::MoveAction:
+        transfer(sources, directory, FileOps::Mode::Move);
+        break;
+    case Qt::CopyAction:
+        transfer(sources, directory, FileOps::Mode::Copy);
+        break;
+    case Qt::LinkAction:
+        linkInto(sources, directory);
+        break;
+    default:
+        break;
+    }
+}
+
+// --- delete and properties ---------------------------------------------------
+
+void FileBrowser::moveSelectedToTrash() {
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty()) {
+        return;
+    }
+
+    QStringList failed;
+    for (const QString& path : paths) {
+        if (!QFile::moveToTrash(path)) {
+            failed.append(QFileInfo(path).fileName());
+        }
+    }
+
+    if (!failed.isEmpty()) {
+        const QMessageBox::StandardButton answer = QMessageBox::question(
+            this,
+            QStringLiteral("Unable to Move to Trash"),
+            QStringLiteral(
+                "These items could not be moved to Trash (this drive may have no Trash):\n\n%1\n\n"
+                "Delete them permanently instead? This cannot be undone.")
+                .arg(failed.join(QLatin1Char('\n'))),
+            QMessageBox::Yes | QMessageBox::Cancel,
+            QMessageBox::Cancel);
+        if (answer == QMessageBox::Yes) {
+            QStringList remaining;
+            for (const QString& path : paths) {
+                if (QFileInfo::exists(path) || QFileInfo(path).isSymLink()) {
+                    remaining.append(path);
+                }
+            }
+            auto* job = new DeleteJob(remaining);
+            job->setTitle(QStringLiteral("Deleting %1").arg(itemsText(remaining.size())));
+            JobManager::instance().start(job);
+        }
+    }
+}
+
+void FileBrowser::deleteSelectedPermanently() {
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty()) {
+        return;
+    }
+    const QString question = paths.size() == 1
+                                 ? QStringLiteral("Permanently delete \"%1\"?")
+                                       .arg(QFileInfo(paths.constFirst()).fileName())
+                                 : QStringLiteral("Permanently delete %1 items?").arg(paths.size());
+    QMessageBox box(QMessageBox::Warning,
+                    QStringLiteral("Delete Permanently"),
+                    question,
+                    QMessageBox::Cancel,
+                    this);
+    box.setInformativeText(
+        QStringLiteral("This cannot be undone. The items will not go to the Trash."));
+    QPushButton* deleteButton =
+        box.addButton(QStringLiteral("Delete"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() != deleteButton) {
+        return;
+    }
+    auto* job = new DeleteJob(paths);
+    job->setTitle(QStringLiteral("Deleting %1").arg(itemsText(paths.size())));
+    JobManager::instance().start(job);
+}
+
+void FileBrowser::showProperties() {
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty()) {
+        showFolderProperties();
+        return;
+    }
+    auto* dialog = new PropertiesDialog(paths, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->show();
+}
+
+void FileBrowser::showFolderProperties() {
+    auto* dialog = new PropertiesDialog({m_currentPath}, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->show();
+}
+
+// --- selection ---------------------------------------------------------------
+
+void FileBrowser::selectPaths(const QStringList& paths) {
+    m_pendingSelection.clear();
+    for (const QString& path : paths) {
+        m_pendingSelection.append(QDir::cleanPath(path));
+    }
+    m_pendingSince.start();
+    if (QAbstractItemView* view = activeView()) {
+        view->clearSelection();
+    }
+    applyPendingSelection();
+}
+
+void FileBrowser::applyPendingSelection() {
+    QAbstractItemView* view = activeView();
+    // model->index() may insert rows synchronously, which calls back into
+    // this function: ignore nested calls.
+    if (view == nullptr || m_pendingSelection.isEmpty() || m_applyingSelection) {
+        return;
+    }
+    // The model can briefly drop and re-add a file that was just renamed into
+    // place, so the wish stays active for a moment, unless the user has
+    // selected something else in the meantime.
+    if (m_pendingSince.hasExpired(3000)) {
+        m_pendingSelection.clear();
+        return;
+    }
+    const QStringList current = selectedPaths();
+    for (const QString& path : current) {
+        if (!m_pendingSelection.contains(path)) {
+            m_pendingSelection.clear();
+            return;
+        }
+    }
+
+    m_applyingSelection = true;
+    const QStringList pending = m_pendingSelection;
+    const QModelIndex root = m_model->index(m_currentPath);
+    for (const QString& path : pending) {
+        if (QFileInfo(path).absolutePath() != m_currentPath || current.contains(path)) {
+            continue;
+        }
+        const QModelIndex index = m_model->index(path);
+        if (!index.isValid() || index.parent() != root) {
+            continue;
+        }
+        view->selectionModel()->select(index,
+                                       QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        if (!view->currentIndex().isValid() ||
+            !view->selectionModel()->isSelected(view->currentIndex())) {
+            view->selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
+            view->scrollTo(index);
+        }
+    }
+    m_applyingSelection = false;
+}
+
+// --- creating and renaming ----------------------------------------------------
 
 QString FileBrowser::promptForNewName(const QString& title,
                                       const QString& label,
@@ -466,99 +1356,7 @@ void FileBrowser::renameSelected() {
     refresh();
 }
 
-void FileBrowser::moveSelectedToTrash() {
-    const QStringList paths = selectedPaths();
-    if (paths.isEmpty()) {
-        return;
-    }
-
-    const QString question =
-        paths.size() == 1
-            ? QStringLiteral("Move \"%1\" to Trash?").arg(QFileInfo(paths.constFirst()).fileName())
-            : QStringLiteral("Move %1 items to Trash?").arg(paths.size());
-
-    const QMessageBox::StandardButton answer =
-        QMessageBox::question(this,
-                              QStringLiteral("Move to Trash"),
-                              question,
-                              QMessageBox::Yes | QMessageBox::Cancel,
-                              QMessageBox::Cancel);
-
-    if (answer != QMessageBox::Yes) {
-        return;
-    }
-
-    QStringList failed;
-    for (const QString& path : paths) {
-        if (!QFile::moveToTrash(path)) {
-            failed.append(QFileInfo(path).fileName());
-        }
-    }
-
-    if (!failed.isEmpty()) {
-        QMessageBox::warning(
-            this,
-            QStringLiteral("Unable to Move to Trash"),
-            QStringLiteral("These items could not be moved to Trash. Check permissions or the "
-                           "availability of a Trash location:\n\n%1")
-                .arg(failed.join(QLatin1Char('\n'))));
-    }
-
-    refresh();
-}
-
-void FileBrowser::showProperties() {
-    const QString path = selectedPath();
-    if (path.isEmpty()) {
-        return;
-    }
-
-    const QFileInfo info(path);
-    const QLocale locale;
-
-    QString type;
-    if (info.isSymLink()) {
-        type = QStringLiteral("Link to %1").arg(info.symLinkTarget());
-    } else if (info.isDir()) {
-        type = QStringLiteral("Folder");
-    } else {
-        type = info.suffix().isEmpty() ? QStringLiteral("File") : info.suffix().toUpper();
-    }
-
-    const QString sizeText = info.isDir() ? QStringLiteral("Directory")
-                                          : QStringLiteral("%1 (%2 bytes)")
-                                                .arg(locale.formattedDataSize(info.size()),
-                                                     locale.toString(info.size()));
-
-    const QString details =
-        QStringLiteral("Name: %1\n"
-                       "Path: %2\n"
-                       "Type: %3\n"
-                       "Size: %4\n"
-                       "Modified: %5\n"
-                       "Readable: %6\n"
-                       "Writable: %7\n"
-                       "Executable: %8")
-            .arg(info.fileName(),
-                 info.absoluteFilePath(),
-                 type,
-                 sizeText,
-                 locale.toString(info.lastModified(), QLocale::LongFormat),
-                 info.isReadable() ? QStringLiteral("Yes") : QStringLiteral("No"),
-                 info.isWritable() ? QStringLiteral("Yes") : QStringLiteral("No"),
-                 info.isExecutable() ? QStringLiteral("Yes") : QStringLiteral("No"));
-
-    QMessageBox::information(this, QStringLiteral("Properties"), details);
-}
-
-void FileBrowser::copySelectedPaths() {
-    const QStringList paths = selectedPaths();
-    if (paths.isEmpty()) {
-        return;
-    }
-
-    QGuiApplication::clipboard()->setText(paths.join(QLatin1Char('\n')));
-}
+// --- queries -----------------------------------------------------------------
 
 QAbstractItemView* FileBrowser::activeView() const {
     return qobject_cast<QAbstractItemView*>(m_viewStack->currentWidget());
@@ -570,21 +1368,30 @@ QStringList FileBrowser::selectedPaths() const {
         return {};
     }
 
+    // Walks the selection ranges instead of selectedIndexes() (which would
+    // materialise one index per cell) and joins names onto the folder path
+    // instead of asking the model for every full path: right-clicking 20,000
+    // selected files stays fast. Only column 0 counts, so a details-view row
+    // is listed once; list views only ever select column 0.
+    const QModelIndex root = view->rootIndex();
+    const QString prefix =
+        m_currentPath.endsWith(QLatin1Char('/')) ? m_currentPath : m_currentPath + QLatin1Char('/');
     QStringList paths;
-    QSet<QString> seen;
-
-    // selectedIndexes() is used instead of selectedRows(): list views only ever
-    // select column 0, so selectedRows() would report nothing for them.
-    const QModelIndexList indexes = view->selectionModel()->selectedIndexes();
-    for (const QModelIndex& index : indexes) {
-        if (index.parent() != view->rootIndex()) {
+    QSet<int> seenRows;
+    const QItemSelection selection = view->selectionModel()->selection();
+    for (const QItemSelectionRange& range : selection) {
+        if (range.parent() != root || range.left() != 0) {
             continue;
         }
-
-        const QString path = m_model->filePath(index.siblingAtColumn(0));
-        if (!path.isEmpty() && !seen.contains(path)) {
-            seen.insert(path);
-            paths.append(path);
+        for (int row = range.top(); row <= range.bottom(); ++row) {
+            if (seenRows.contains(row)) {
+                continue;
+            }
+            seenRows.insert(row);
+            const QString name = m_model->fileName(m_model->index(row, 0, root));
+            if (!name.isEmpty()) {
+                paths.append(prefix + name);
+            }
         }
     }
 
@@ -630,12 +1437,19 @@ QString FileBrowser::freeSpaceText() const {
 }
 
 bool FileBrowser::eventFilter(QObject* watched, QEvent* event) {
+    QAbstractItemView* view = activeView();
+    if (view == nullptr || watched != view->viewport()) {
+        return QWidget::eventFilter(watched, event);
+    }
+
+    if (handleDragEvent(view, event)) {
+        return true;
+    }
+
     // Middle-click on a folder opens it in a new tab.
     if (event->type() == QEvent::MouseButtonRelease) {
         const auto* mouseEvent = static_cast<QMouseEvent*>(event);
-        QAbstractItemView* view = activeView();
-        if (mouseEvent->button() == Qt::MiddleButton && view != nullptr &&
-            watched == view->viewport()) {
+        if (mouseEvent->button() == Qt::MiddleButton) {
             const QModelIndex index = view->indexAt(mouseEvent->position().toPoint());
             if (index.isValid()) {
                 const QFileInfo info(m_model->filePath(index.siblingAtColumn(0)));
