@@ -1,0 +1,7 @@
+fylix (0.1.0-1) unstable; urgency=medium
+
+  * Initial packaging of Fylix File Manager.
+  * Build the native Qt 6 Widgets application with CMake.
+  * Install the application binary, desktop entry and scalable icon.
+
+ -- Fylix File Manager contributors <maintainers@fylix.invalid>  Mon, 30 Nov 2026 14:08:00 +0100

@@ -1,0 +1,74 @@
+# CMake build directories
+/build/
+/build-*/
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/cmake_install.cmake
+/compile_commands.json
+/Testing/
+
+# Compiled binaries and libraries
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.dll
+*.dylib
+*.exe
+/fylix
+/tst_*
+
+# Qt generated files
+.moc/
+.ui/
+.qrc/
+
+# Test and coverage output
+/coverage/
+*.gcda
+*.gcno
+*.profraw
+*.profdata
+
+# Packaging output
+*.deb
+*.rpm
+*.pkg.tar.zst
+*.tar.gz
+*.tar.xz
+/dist/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*.swo
+*~
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Operating systems
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+Desktop.ini
+
+# Editors and IDEs
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+*.user
+*.suo
+*.sln.docstates
+
+# Local developer configuration
+/.cache/

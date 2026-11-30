@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/icons">
+        <file alias="fylix.svg">icons/fylix.svg</file>
+    </qresource>
+</RCC>

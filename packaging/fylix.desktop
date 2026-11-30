@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Fylix File Manager
+GenericName=File Manager
+Comment=Browse and manage files on your computer
+Exec=fylix %U
+Icon=fylix
+Terminal=false
+StartupNotify=true
+Categories=System;FileTools;FileManager;
+Keywords=files;folders;directories;explorer;manager;
+MimeType=inode/directory;
+StartupWMClass=fylix
