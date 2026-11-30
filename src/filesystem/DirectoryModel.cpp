@@ -1,5 +1,7 @@
 #include "DirectoryModel.h"
 
+#include "ui/Icons.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileIconProvider>
@@ -22,19 +24,25 @@ class MetadataOnlyIconProvider final : public QFileIconProvider {
     }
 
     QIcon icon(const QFileInfo& info) const override {
-        if (info.isDir()) {
-            return QFileIconProvider::icon(QFileIconProvider::Folder);
-        }
+        // Without an icon theme (common on minimal window-manager setups) use
+        // Fylix's own line icons instead of Qt's dated built-in pixmaps.
+        static const bool haveTheme = QIcon::hasThemeIcon(QStringLiteral("folder"));
+        static const QIcon folderIcon = haveTheme ? QIcon::fromTheme(QStringLiteral("folder"))
+                                                  : Icons::icon(Icons::Name::Folder);
+        static const QIcon fileIcon = haveTheme ? QIcon::fromTheme(QStringLiteral("text-x-generic"),
+                                                                   Icons::icon(Icons::Name::File))
+                                                : Icons::icon(Icons::Name::File);
 
-        if (!isRegularFile(info)) {
-            return QIcon::fromTheme(QStringLiteral("text-x-generic"),
-                                    QFileIconProvider::icon(QFileIconProvider::File));
+        if (info.isDir()) {
+            return folderIcon;
+        }
+        if (!haveTheme || !isRegularFile(info)) {
+            return fileIcon;
         }
 
         const QMimeType mimeType = mimeTypeFor(info);
-        const QIcon fallback = QFileIconProvider::icon(QFileIconProvider::File);
         return QIcon::fromTheme(mimeType.iconName(),
-                                QIcon::fromTheme(mimeType.genericIconName(), fallback));
+                                QIcon::fromTheme(mimeType.genericIconName(), fileIcon));
     }
 
     QString type(const QFileInfo& info) const override {

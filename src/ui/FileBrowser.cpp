@@ -2,6 +2,9 @@
 
 #include "filesystem/DirectoryModel.h"
 #include "filesystem/PathUtils.h"
+#include "themes/ThemeManager.h"
+#include "ui/Icons.h"
+#include "ui/ItemDelegates.h"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -21,8 +24,10 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QSet>
 #include <QStackedWidget>
+#include <QStorageInfo>
 #include <QTreeView>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -41,12 +46,15 @@ FileBrowser::FileBrowser(const QString& initialPath, QWidget* parent) : QWidget(
     m_iconView->setResizeMode(QListView::Adjust);
     m_iconView->setMovement(QListView::Static);
     m_iconView->setWrapping(true);
-    m_iconView->setWordWrap(true);
-    // Uniform item sizes would size every cell from the first item, truncating
-    // names that fit in the grid. Middle elision keeps file extensions visible.
-    m_iconView->setTextElideMode(Qt::ElideMiddle);
+    m_iconView->setSpacing(0);
+    // The delegate reports one fixed size for every item, so uniform sizes are
+    // exact and layout never measures individual names.
+    m_iconView->setUniformItemSizes(true);
     m_iconView->setIconSize(QSize(48, 48));
-    m_iconView->setGridSize(QSize(112, 88));
+    m_iconView->setGridSize(QSize(112, 104));
+    auto* gridDelegate = new GridItemDelegate(m_iconView);
+    gridDelegate->setItemSize(QSize(108, 100), 48);
+    m_iconView->setItemDelegate(gridDelegate);
     m_iconView->setModel(m_model);
 
     m_detailsView = new QTreeView(m_viewStack);
@@ -54,13 +62,18 @@ FileBrowser::FileBrowser(const QString& initialPath, QWidget* parent) : QWidget(
     m_detailsView->setRootIsDecorated(false);
     m_detailsView->setItemsExpandable(false);
     m_detailsView->setUniformRowHeights(true);
-    m_detailsView->setAlternatingRowColors(true);
+    m_detailsView->setIndentation(0);
+    m_detailsView->setAllColumnsShowFocus(true);
+    m_detailsView->setIconSize(QSize(20, 20));
+    m_detailsView->setItemDelegate(new RowItemDelegate(32, m_detailsView));
     m_detailsView->setSortingEnabled(true);
     m_detailsView->sortByColumn(0, Qt::AscendingOrder);
     m_detailsView->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_detailsView->setModel(m_model);
     m_detailsView->setColumnWidth(0, 360);
     m_detailsView->header()->setStretchLastSection(false);
+    m_detailsView->header()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_detailsView->header()->setHighlightSections(false);
     m_detailsView->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_detailsView->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_detailsView->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -72,7 +85,8 @@ FileBrowser::FileBrowser(const QString& initialPath, QWidget* parent) : QWidget(
     m_compactView->setFlow(QListView::TopToBottom);
     m_compactView->setWrapping(false);
     m_compactView->setUniformItemSizes(true);
-    m_compactView->setIconSize(QSize(20, 20));
+    m_compactView->setIconSize(QSize(18, 18));
+    m_compactView->setItemDelegate(new RowItemDelegate(28, m_compactView));
     m_compactView->setModel(m_model);
 
     m_viewStack->addWidget(m_iconView);
@@ -85,15 +99,14 @@ FileBrowser::FileBrowser(const QString& initialPath, QWidget* parent) : QWidget(
 
     // Keyboard actions scoped to this browser so they never fire while the user
     // is typing in the location bar or another widget.
-    m_renameAction = new QAction(
-        QIcon::fromTheme(QStringLiteral("edit-rename")), QStringLiteral("Rename"), this);
+    m_renameAction = new QAction(Icons::icon(Icons::Name::Rename), QStringLiteral("Rename"), this);
     m_renameAction->setShortcut(QKeySequence(Qt::Key_F2));
     m_renameAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     connect(m_renameAction, &QAction::triggered, this, &FileBrowser::renameSelected);
     addAction(m_renameAction);
 
-    m_trashAction = new QAction(
-        QIcon::fromTheme(QStringLiteral("user-trash")), QStringLiteral("Move to Trash"), this);
+    m_trashAction =
+        new QAction(Icons::icon(Icons::Name::Trash), QStringLiteral("Move to Trash"), this);
     m_trashAction->setShortcut(QKeySequence::Delete);
     m_trashAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     connect(m_trashAction, &QAction::triggered, this, &FileBrowser::moveSelectedToTrash);
@@ -109,6 +122,13 @@ FileBrowser::FileBrowser(const QString& initialPath, QWidget* parent) : QWidget(
         view->setEditTriggers(QAbstractItemView::NoEditTriggers);
         view->setDragEnabled(true);
         view->setDragDropMode(QAbstractItemView::DragOnly);
+
+        // The window paints the background (it may be translucent); views only
+        // draw items. Mouse tracking enables hover highlights.
+        view->viewport()->setAutoFillBackground(false);
+        view->setMouseTracking(true);
+        view->setFrameShape(QFrame::NoFrame);
+        view->viewport()->installEventFilter(this);
 
         // activated covers double-click, Enter/Return and the platform's
         // single-click activation preference.
@@ -166,7 +186,7 @@ QString FileBrowser::statusText() const {
     QString text =
         itemCount == 1 ? QStringLiteral("1 item") : QStringLiteral("%1 items").arg(itemCount);
 
-    const qsizetype selectedCount = selectedPaths().size();
+    const qsizetype selectedCount = selectedItemCount();
     if (selectedCount > 0) {
         text += QStringLiteral(", %1 selected").arg(selectedCount);
     }
@@ -280,12 +300,21 @@ void FileBrowser::showContextMenu(QAbstractItemView* view, const QPoint& positio
     }
 
     QMenu menu(this);
+    ThemeManager::prepareMenu(&menu);
 
     if (clickedIndex.isValid()) {
-        const qsizetype selectedCount = selectedPaths().size();
+        const QStringList selected = selectedPaths();
+        const qsizetype selectedCount = selected.size();
+        const bool singleFolder = selectedCount == 1 && QFileInfo(selected.constFirst()).isDir();
 
-        QAction* openAction = menu.addAction(QIcon::fromTheme(QStringLiteral("document-open")),
-                                             QStringLiteral("Open"));
+        QAction* openAction =
+            menu.addAction(Icons::icon(Icons::Name::Open), QStringLiteral("Open"));
+        QAction* newTabAction = nullptr;
+        if (singleFolder) {
+            newTabAction =
+                menu.addAction(Icons::icon(Icons::Name::NewTab), QStringLiteral("Open in New Tab"));
+        }
+        menu.addSeparator();
         menu.addAction(m_renameAction);
         m_renameAction->setEnabled(selectedCount == 1);
         menu.addAction(m_trashAction);
@@ -293,9 +322,11 @@ void FileBrowser::showContextMenu(QAbstractItemView* view, const QPoint& positio
 
         menu.addSeparator();
 
-        QAction* copyPathAction = menu.addAction(selectedCount > 1 ? QStringLiteral("Copy Paths")
+        QAction* copyPathAction = menu.addAction(Icons::icon(Icons::Name::Copy),
+                                                 selectedCount > 1 ? QStringLiteral("Copy Paths")
                                                                    : QStringLiteral("Copy Path"));
-        QAction* propertiesAction = menu.addAction(QStringLiteral("Properties"));
+        QAction* propertiesAction =
+            menu.addAction(Icons::icon(Icons::Name::Info), QStringLiteral("Properties"));
         propertiesAction->setEnabled(selectedCount == 1);
 
         QAction* chosenAction = menu.exec(view->viewport()->mapToGlobal(position));
@@ -305,6 +336,8 @@ void FileBrowser::showContextMenu(QAbstractItemView* view, const QPoint& positio
 
         if (chosenAction == openAction) {
             handleActivation(clickedIndex);
+        } else if (newTabAction != nullptr && chosenAction == newTabAction) {
+            emit openInNewTabRequested(selected.constFirst());
         } else if (chosenAction == copyPathAction) {
             copySelectedPaths();
         } else if (chosenAction == propertiesAction) {
@@ -313,12 +346,12 @@ void FileBrowser::showContextMenu(QAbstractItemView* view, const QPoint& positio
         return;
     }
 
-    QAction* newFolderAction = menu.addAction(QIcon::fromTheme(QStringLiteral("folder-new")),
-                                              QStringLiteral("New Folder"));
-    QAction* newFileAction = menu.addAction(QIcon::fromTheme(QStringLiteral("document-new")),
-                                            QStringLiteral("New Empty File"));
+    QAction* newFolderAction =
+        menu.addAction(Icons::icon(Icons::Name::NewFolder), QStringLiteral("New Folder"));
+    QAction* newFileAction =
+        menu.addAction(Icons::icon(Icons::Name::NewFile), QStringLiteral("New Empty File"));
     QAction* refreshAction =
-        menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Refresh"));
+        menu.addAction(Icons::icon(Icons::Name::Refresh), QStringLiteral("Refresh"));
 
     QAction* chosenAction = menu.exec(view->viewport()->mapToGlobal(position));
 
@@ -558,7 +591,60 @@ QStringList FileBrowser::selectedPaths() const {
     return paths;
 }
 
+qsizetype FileBrowser::selectedItemCount() const {
+    // Counts selected rows from the selection ranges instead of materialising
+    // every index: selecting 20,000 files stays instant. Ranges produced by
+    // the views do not overlap, and list views only select column 0.
+    QAbstractItemView* view = activeView();
+    if (view == nullptr || view->selectionModel() == nullptr) {
+        return 0;
+    }
+
+    qsizetype count = 0;
+    const QItemSelection selection = view->selectionModel()->selection();
+    for (const QItemSelectionRange& range : selection) {
+        if (range.parent() == view->rootIndex() && range.left() == 0) {
+            count += range.height();
+        }
+    }
+    return count;
+}
+
 QString FileBrowser::selectedPath() const {
     const QStringList paths = selectedPaths();
     return paths.size() == 1 ? paths.constFirst() : QString();
+}
+
+QString FileBrowser::freeSpaceText() const {
+    if (m_currentPath.isEmpty()) {
+        return {};
+    }
+    const QStorageInfo storage(m_currentPath);
+    if (!storage.isValid() || !storage.isReady() || storage.bytesTotal() <= 0) {
+        return {};
+    }
+    const QLocale locale;
+    return QStringLiteral("%1 free of %2")
+        .arg(locale.formattedDataSize(storage.bytesAvailable(), 1),
+             locale.formattedDataSize(storage.bytesTotal(), 1));
+}
+
+bool FileBrowser::eventFilter(QObject* watched, QEvent* event) {
+    // Middle-click on a folder opens it in a new tab.
+    if (event->type() == QEvent::MouseButtonRelease) {
+        const auto* mouseEvent = static_cast<QMouseEvent*>(event);
+        QAbstractItemView* view = activeView();
+        if (mouseEvent->button() == Qt::MiddleButton && view != nullptr &&
+            watched == view->viewport()) {
+            const QModelIndex index = view->indexAt(mouseEvent->position().toPoint());
+            if (index.isValid()) {
+                const QFileInfo info(m_model->filePath(index.siblingAtColumn(0)));
+                if (info.isDir()) {
+                    emit openInNewTabRequested(info.absoluteFilePath());
+                    return true;
+                }
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }

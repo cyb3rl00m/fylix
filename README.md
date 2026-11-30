@@ -1,248 +1,276 @@
-# Fylix File Manager
+<div align="center">
 
-Fylix is a modern, lightweight Linux file manager built with C++20 and Qt 6 Widgets.
+<img src="resources/icons/fylix.svg" width="128" height="128" alt="Fylix icon">
 
-## Features
+# Fylix
 
-The initial development release provides a native desktop application with the following functionality:
+**A fast, lightweight file manager for Linux, with themes, transparency and blur.**
 
-- Native Qt Widgets interface without Electron.
-- Filesystem browsing through `QFileSystemModel`.
-- Home, Desktop, Documents, Downloads, Pictures, Music, Videos and root locations, using XDG paths where available.
-- Sidebar storage-volume listing through `QStorageInfo`.
-- Persistent folder bookmarks with rename, removal and drag-and-drop support.
-- Multiple tabs with independent navigation histories.
-- Back, forward, parent-directory and refresh navigation.
-- Three browsing modes: icon grid, detailed list and compact list.
-- Hidden-file visibility control.
-- Folder creation and empty-file creation.
-- File and folder renaming.
-- Move-to-Trash operation for one or more selected items using Qt's desktop integration.
-- Opening files through the desktop's default application.
-- Context menus and basic file properties.
-- Ten built-in color themes with a theme selector in Settings.
-- Persistent application settings using `QSettings`.
-- Keyboard shortcuts for common navigation and browsing tasks.
-- Freedesktop desktop-entry and icon integration.
-- Arch and Debian packaging foundations.
+![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-6e9bff)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3584e4)](LICENSE)
+![Platform](https://img.shields.io/badge/platform-Linux-555555?logo=linux&logoColor=white)
+![Qt 6](https://img.shields.io/badge/Qt%206-C%2B%2B20-41cd52?logo=qt&logoColor=white)
+[![Made with Claude](https://img.shields.io/badge/made%20with-Claude-d97757)](#credits)
 
-The following advanced features are not yet implemented: queued asynchronous copy and move operations, recursive search, split view, custom theme editing, archive creation and extraction, full permission editing, detailed device management, and rich media previews. The current interface does not claim these features are available.
+[Install](#install) · [Themes](#themes) · [Transparency and blur](#transparency-and-blur) · [Shortcuts](#keyboard-shortcuts) · [FAQ](#faq) · [Credits](#credits) · [Contributing](CONTRIBUTING.md)
 
-## Requirements
+<br>
 
-- Linux.
-- C++20 compiler: GCC 11 or newer, or Clang 14 or newer.
-- CMake 3.21 or newer.
-- Qt 6.4 or newer, with the Widgets development component.
-- Ninja (optional, recommended).
-- A desktop file association handler for opening files through `QDesktopServices`.
+<img src="docs/screenshot.png" width="860" alt="Fylix showing a home folder in the icon view with the Fylix Dark theme">
 
-On Debian or Ubuntu:
+</div>
 
-```bash
-sudo apt install build-essential cmake ninja-build qt6-base-dev
-```
+<br>
 
-On Arch Linux and compatible distributions:
+Most file managers are either heavy and full of features you never touch, or light and dated.
+**Fylix is small and quick, and it still looks good.** It opens in about a tenth of a second, uses
+around 40 MB of memory, and is a single native Qt 6 program: no Electron, no web engine, no
+background services.
 
-```bash
-sudo pacman -S --needed base-devel cmake ninja qt6-base
-```
+It looks the same on KDE Plasma, GNOME and tiling window managers like Hyprland. You get twelve
+built-in themes, and if your desktop supports it, the window can be translucent and blur the
+wallpaper behind it.
 
-## Installation
+## Highlights
 
-### Build from source
+- **Fast in big folders.** 20,000 files load in about a third of a second. Scrolling and selecting
+  stay smooth, because Fylix paints its file views itself instead of using slow style rules.
+- **Clean interface.** A full-height sidebar, a breadcrumb path bar, a one-row header and icons
+  drawn to match every theme. The tab bar only appears once you open a second tab.
+- **Twelve themes.** Fylix Dark and Light, Midnight (pure black for OLED screens), Graphite,
+  Nord, Dracula, Catppuccin Mocha and Latte, Gruvbox, Tokyo Night, Rosé Pine and Everforest.
+  Every theme passes a readability check (WCAG 4.5:1 text contrast).
+- **Translucent window, with blur.** Choose any opacity from 30 to 100 %. On KDE Plasma Fylix asks
+  KWin to blur what is behind it. Other compositors that blur windows, like Hyprland, do it too.
+- **Tabs that behave like a browser's.** Middle-click a folder to open it in a new tab,
+  middle-click a tab to close it. Each tab keeps its own back and forward history.
+- **Careful with your files.** Renames never overwrite an existing file, items go to the Trash
+  instead of being deleted, and dropping something onto a folder view never moves it silently.
+- **Works without a desktop environment.** On bare window managers where Qt finds no icon theme,
+  Fylix picks an installed one (Breeze, Papirus or Adwaita) or falls back to its own icons.
 
-From the repository root, configure and build:
+## Themes
 
-```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-```
+<img src="docs/themes.png" width="860" alt="Fylix in six themes: Fylix Light, Nord, Dracula, Gruvbox, Tokyo Night and Rosé Pine">
 
-Run directly from the build directory:
+Open **Appearance** with the sliders button at the top of the sidebar, or press **Ctrl+,**. Click a
+theme and it applies instantly. Fylix remembers your choice.
 
-```bash
-./build/fylix
-```
+The Nord, Dracula, Catppuccin, Gruvbox, Tokyo Night, Rosé Pine and Everforest themes use the
+colours of those popular open-source palettes.
 
-Install system-wide:
+## Transparency and blur
 
-```bash
-sudo cmake --install build
-```
+<img src="docs/transparency.png" width="860" alt="Fylix with the Catppuccin Mocha theme at 70 percent opacity, the blurred wallpaper showing through">
 
-The default installation prefix is `/usr/local`. To install under `/usr`, configure with:
+In **Appearance**, lower **Opacity** to make the window translucent. Turn on **Blur what is behind
+the window** to blur the wallpaper and windows underneath, as in the screenshot.
 
-```bash
-cmake -S . -B build -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX=/usr
-cmake --build build --parallel
-sudo cmake --install build
-```
+| Desktop | Transparency | Blur |
+|---|:-:|---|
+| **KDE Plasma** (X11 and Wayland) | Yes | Automatic, through KWin. Needs the *Blur* desktop effect, which is on by default |
+| **Hyprland** | Yes | Automatic when `decoration:blur:enabled` is on in your config (the default) |
+| **Wayfire, SwayFX** | Yes | Turn on blur in the compositor's settings |
+| **X11 with picom** | Yes | Run picom with blur, for example `picom --blur-method dual_kawase` |
+| **GNOME** | Yes | GNOME doesn't blur app windows. The *Blur my Shell* extension can |
+| **X11 without a compositor** | No | — |
 
-### Arch-based distributions
+At 100 % opacity Fylix paints the window fully opaque, so it looks normal everywhere.
 
-The `PKGBUILD` in `packaging/arch/` builds directly from the checked-out repository.
+## Install
 
-From the repository root:
+### Arch Linux, CachyOS, EndeavourOS, Manjaro
 
 ```bash
-cd packaging/arch
+sudo pacman -S --needed base-devel git
+git clone https://github.com/cyb3rl00m/fylix.git
+cd fylix/packaging/arch
 makepkg -si
 ```
 
-The repository root must remain available while `makepkg` runs because the PKGBUILD uses the source tree two directories above its location.
+`makepkg` builds a normal pacman package and installs it along with its dependencies: `qt6-base`,
+`qt6-svg`, and `kwindowsystem` for KDE blur. Open **Fylix** from your app menu, or run `fylix`.
 
-### Debian-based distributions
+**Updating:** `cd fylix && git pull && cd packaging/arch && makepkg -si`
 
-Install the Debian packaging tools:
-
-```bash
-sudo apt install build-essential cmake ninja-build qt6-base-dev dpkg-dev debhelper
-```
-
-Build the package from the repository root:
+### Ubuntu, Debian, Linux Mint, Pop!_OS
 
 ```bash
+sudo apt install build-essential cmake ninja-build qt6-base-dev libqt6svg6 dpkg-dev debhelper git
+git clone https://github.com/cyb3rl00m/fylix.git
+cd fylix
 bash packaging/debian/build.sh
+sudo apt install ./dist/fylix_0.2.0-1_*.deb
 ```
 
-The generated `.deb` package is copied to the repository's `dist/` directory.
+On Ubuntu 25.04+ and Debian 13, also install `libkf6windowsystem-dev` before building to get KDE
+blur. Older releases don't ship it, and Fylix builds without it. Only the blur option is missing then.
 
-## Usage
+### Any distribution, from source
 
-Launch Fylix from the desktop application menu after installation, or run:
+You need CMake 3.21+, a C++20 compiler (GCC 11+ or Clang 14+), Qt 6.4+ with Widgets and SVG and,
+optionally, KF6 WindowSystem for KDE blur.
 
 ```bash
-fylix
+git clone https://github.com/cyb3rl00m/fylix.git
+cd fylix
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/fylix                    # try it without installing
+sudo cmake --install build       # installs to /usr/local
 ```
 
-When running from a source build:
+### Uninstall
 
 ```bash
-./build/fylix
+sudo pacman -R fylix             # Arch-based, if you used makepkg
+sudo apt remove fylix            # Debian-based, if you installed the .deb
+rm -rf ~/.config/Fylix           # optional: remove your settings
 ```
 
-Folders, files and `file://` URLs can be passed as arguments; each opens in its own
-tab, and a file opens its containing folder:
+## How to use it
 
-```bash
-fylix ~/Downloads /etc/fstab
-```
-
-Paths typed into the location field may be absolute, start with `~`, be `file://`
-URLs, or be relative to the folder currently shown.
+- **Open** a file or folder with a double-click or **Enter**. Use the sidebar to jump to your places,
+  bookmarks and drives.
+- **Go somewhere by typing:** click empty space in the path bar or press **Ctrl+L**. Then type an
+  absolute path, `~/Downloads`, a `file://` link, or a path relative to the folder you're in.
+- **Bookmark a folder:** drag it onto the sidebar. Right-click a bookmark to rename or remove it.
+- **Right-click** files for Open, Open in New Tab, Rename, Move to Trash, Copy Path and Properties.
+  Right-click empty space for New Folder, New Empty File and Refresh.
+- **Open folders from the terminal:** `fylix ~/Projects ~/Downloads` opens one tab per folder.
+  Passing a file opens the folder that contains it.
 
 ## Keyboard shortcuts
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl + T` | New tab |
-| `Ctrl + W` | Close tab |
-| `Ctrl + Tab` | Next tab |
-| `Ctrl + Shift + Tab` | Previous tab |
-| `Ctrl + L` | Focus the location field |
-| `Ctrl + H` | Toggle hidden files |
-| `Ctrl + A` | Select all items (select all text when the location field has focus) |
-| `Enter` | Open the selected item |
-| `F2` | Rename the selected item |
-| `Delete` | Move the selection to Trash |
-| `Escape` | Discard the edit in the location field |
-| `Ctrl + Shift + N` | Create a folder |
-| `Alt + Left` | Back |
+| `Enter` / double-click | Open |
+| `Alt + Left` / `Backspace` | Back |
 | `Alt + Right` | Forward |
-| `Alt + Up` | Parent directory |
+| `Alt + Up` | Parent folder |
+| `Ctrl + L` | Type a location |
 | `F5` | Refresh |
+| `F2` | Rename |
+| `Delete` | Move to Trash |
+| `Ctrl + Shift + N` | New folder |
+| `Ctrl + A` | Select all |
+| `Ctrl + H` | Show or hide hidden files |
+| `Ctrl + 1` / `2` / `3` | Icons, details or compact view |
+| `Ctrl + T` / `Ctrl + W` | New tab / close tab |
+| `Ctrl + Tab` / `Ctrl + Shift + Tab` | Next / previous tab |
+| Middle-click a folder | Open it in a new tab |
+| Middle-click a tab | Close it |
+| `Ctrl + ,` | Appearance |
 
 ## Configuration
 
-Fylix uses Qt `QSettings` and the standard Linux configuration location. With the current application and organization names, the configuration is normally stored at:
+All settings are stored in `~/.config/Fylix/Fylix.conf`: theme, opacity, blur, view mode, hidden
+files, window size, sidebar width, the last folder you visited and your bookmarks.
 
-```text
-~/.config/Fylix/Fylix.conf
-```
+Fylix needs no network access, collects no telemetry and has no account.
 
-Settings currently include window geometry, the last visited directory, the selected appearance theme, sidebar bookmarks, hidden-file visibility and the view mode.
+## FAQ
 
-Fylix does not require environment variables, network access, telemetry or an account.
+<details>
+<summary><b>How lightweight is it, really?</b></summary>
 
-## Project structure
+Measured with a Release build on a virtual X11 display: about **0.1 s** from launch to a visible
+window, about **40 MB** of memory with the home folder open, and a **0.5 MB** binary. In a folder
+with 20,000 files, loading takes about 0.3 s and painting a full screen of items takes a few
+milliseconds. The stress test checks the large-folder painting speed, so it can't quietly get worse.
+</details>
 
-```text
-src/main.cpp                 Application entry point
-src/mainwindow/              Main window and navigation actions
-src/filesystem/              Filesystem model and path helpers
-src/ui/                      File browser, tabs and sidebar
-src/themes/                  Built-in theme management
-resources/                   Qt resources and application icon
-packaging/arch/              Arch Linux package recipe
-packaging/debian/            Debian package metadata and build script
-tests/                       Automated tests
-.github/                     CI and contribution templates
-```
+<details>
+<summary><b>Blur is greyed out in Appearance. Why?</b></summary>
+
+Blur only makes sense below 100 % opacity, so lower that first. Fylix can only ask KDE Plasma for
+blur. If the option is still greyed out, either you are not on KDE, or Fylix was built without
+KWindowSystem. On other compositors, turn blur on in the compositor itself
+(see the [table above](#transparency-and-blur)). It then works on Fylix automatically.
+</details>
+
+<details>
+<summary><b>The window turned black when I lowered the opacity.</b></summary>
+
+You are on X11 without a compositor, so transparency can't work. Set opacity back to 100 %, or
+start a compositor such as picom.
+</details>
+
+<details>
+<summary><b>Can it copy and move files?</b></summary>
+
+Not yet. Fylix 0.2 browses, opens, renames, creates and trashes files. Copy and move with a progress
+queue, search, split view and archive handling are planned. Until then, use your terminal or another
+file manager for those.
+</details>
+
+<details>
+<summary><b>Why are some drives missing from Devices?</b></summary>
+
+Fylix hides system mounts: Snap images, `/boot`, and the btrfs subvolumes Arch and CachyOS create
+for `/root`, `/srv`, `/var/log` and others. Those are parts of your system disk, not separate drives.
+USB sticks and drives mounted under `/media`, `/run/media` or `/mnt` always show up, and new ones
+appear within a few seconds.
+</details>
 
 ## Development
 
-Configure a test-enabled build:
-
 ```bash
-cmake -S . -B build -G Ninja \
-  -DCMAKE_BUILD_TYPE=Debug \
-  -DBUILD_TESTING=ON
-cmake --build build --parallel
-```
-
-Run the test suite:
-
-```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The suite contains unit and GUI tests (run headless with `QT_QPA_PLATFORM=offscreen`,
-which CTest sets automatically) and `tst_stress`, a randomised soak test that
-drives the main window while creating and deleting folders underneath it. Tune it
-with `FYLIX_STRESS_STEPS` and `FYLIX_STRESS_SEED`:
+There is no hosted CI. Instead, `scripts/check.sh` runs everything locally: the formatting check,
+a build that treats warnings as errors, and all tests. Add `--sanitize` to also run the tests under
+AddressSanitizer and UBSan:
 
 ```bash
-FYLIX_STRESS_STEPS=6000 FYLIX_STRESS_SEED=42 ./build/tst_stress
+bash scripts/check.sh --sanitize
 ```
 
-To build and test with AddressSanitizer and UndefinedBehaviorSanitizer:
+The tests cover path handling, tab history, file operations, the sidebar, the main window, every
+theme and the appearance settings. `tst_stress` also clicks through thousands of random actions
+while it creates and deletes folders underneath the window, and checks the 20,000-file painting
+speed.
 
-```bash
-cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \
-  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
-  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
-cmake --build build-asan
-ctest --test-dir build-asan --output-on-failure
+```text
+src/filesystem/   Directory model and path helpers
+src/ui/           File views, path bar, sidebar, delegates, icons, settings dialog
+src/mainwindow/   Window layout, actions and painting
+src/themes/       Built-in themes, palette and stylesheet
+src/platform/     Blur through KWindowSystem
+packaging/        Arch PKGBUILD, Debian packaging and desktop entry
+scripts/check.sh  Local checks (replaces CI)
 ```
 
-Check C++ formatting:
+## Credits
 
-```bash
-find src tests -type f \( -name '*.cpp' -o -name '*.h' \) \
-  -print0 | xargs -0 clang-format --dry-run --Werror
-```
+Fylix is a collaboration between a human developer and AI assistants.
 
-Build with another compiler by setting `CXX` before configuring a fresh build directory. For example:
+| | |
+|---|---|
+| **[cyb3rl00m](https://github.com/cyb3rl00m)** — creator & maintainer | Came up with the idea: a file manager that is genuinely fast and light *and* looks great, with real themes and transparency. Decides what Fylix does and how it looks and feels, tests it on his own CachyOS KDE PC, reports what's broken or ugly, and handles releases and the community. |
+| **[Claude](https://claude.ai)** by Anthropic — AI pair programmer | Fixed the prototype's bugs, designed and built the current interface, themes, icons and blur support, and wrote the test suite, following cyb3rl00m's direction and feedback. |
+| **ChatGPT** by OpenAI | Wrote the first prototype. |
 
-```bash
-CXX=clang++ cmake -S . -B build-clang -G Ninja
-cmake --build build-clang
-```
-
-The CI workflow builds the application, checks formatting and runs the automated test suite on Ubuntu, once normally and once under AddressSanitizer and UBSan.
+Being upfront about how Fylix is made matters to us. If you have questions about the code, open an
+issue.
 
 ## Contributing
 
-Please read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes.
+Bug reports, ideas and pull requests are very welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Found a security problem? Please see [SECURITY.md](SECURITY.md).
 
-## Security
+## More apps by cyb3rl00m
 
-Please read [SECURITY.md](SECURITY.md) for private vulnerability reporting.
+- [**Safe Disk Cleaner**](https://github.com/cyb3rl00m/safe-disk-cleaner): see where your disk
+  space went, and what is safe to delete
+- [**Crash Inspector**](https://github.com/cyb3rl00m/crash-inspector): every crash and error on
+  your system in one window
+- [**Uninstaller**](https://github.com/cyb3rl00m/uninstaller): completely remove APT, Snap and
+  Flatpak apps
 
 ## License
 
-Fylix is distributed under the [MIT License](LICENSE).
+[MIT](LICENSE) © 2026 cyb3rl00m

@@ -11,13 +11,13 @@ Install the build tools and Qt development packages for your distribution.
 Debian and Ubuntu:
 
 ```bash
-sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-base-dev-tools clang-format
+sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-base-dev-tools libqt6svg6 clang-format
 ```
 
 Arch Linux:
 
 ```bash
-sudo pacman -S --needed base-devel cmake ninja qt6-base clang
+sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-svg kwindowsystem clang
 ```
 
 Clone the repository and configure a development build:
@@ -61,6 +61,13 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+There is no hosted CI. Before opening a pull request, run the same checks locally:
+
+```bash
+bash scripts/check.sh             # formatting, warning-free build, all tests
+bash scripts/check.sh --sanitize  # additionally under AddressSanitizer + UBSan
+```
+
 Add regression tests for filesystem edge cases, including spaces, Unicode names, symbolic links, missing paths, and permission failures where the test environment permits them.
 
 ## Commit messages
@@ -84,7 +91,7 @@ feat(navigation): preserve history when changing tabs
 Before opening a pull request:
 
 - [ ] The project builds successfully.
-- [ ] Automated tests pass.
+- [ ] `bash scripts/check.sh` passes.
 - [ ] Changed C++ files follow the formatting configuration.
 - [ ] Filesystem errors are handled.
 - [ ] No destructive test touches personal data.

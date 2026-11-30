@@ -1,11 +1,11 @@
 pkgname=fylix
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
-pkgdesc="A modern, lightweight Linux file manager built with Qt 6"
+pkgdesc="A fast, lightweight Qt 6 file manager with built-in themes, transparency and blur"
 arch=('x86_64' 'aarch64')
 url="https://github.com/cyb3rl00m/fylix"
 license=('MIT')
-depends=('qt6-base')
+depends=('qt6-base' 'qt6-svg' 'kwindowsystem')
 makedepends=('cmake' 'ninja')
 source=()
 sha256sums=()

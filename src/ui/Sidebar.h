@@ -23,6 +23,9 @@ class Sidebar final : public QTreeWidget {
     // Returns true when a bookmark was added.
     bool addBookmark(const QString& path, const QString& label = QString());
     void refreshDevices();
+    // Highlights the entry for path, if there is one.
+    void setCurrentLocation(const QString& path);
+    [[nodiscard]] QString selectedPath() const;
 
     // Filters out system, snap and pseudo mounts so only volumes a user cares
     // about appear under "Devices".
@@ -50,7 +53,7 @@ class Sidebar final : public QTreeWidget {
     void addLocationItem(QTreeWidgetItem* section,
                          const QString& label,
                          const QString& path,
-                         const QString& iconName);
+                         const QIcon& icon);
 
     void removeBookmark(QTreeWidgetItem* item);
     void renameBookmark(QTreeWidgetItem* item);

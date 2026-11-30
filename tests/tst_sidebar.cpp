@@ -211,7 +211,16 @@ void SidebarTest::filtersSystemVolumes_data() {
     QTest::newRow("usb") << QStringLiteral("/media/alex/USB") << QByteArray("vfat") << true;
     QTest::newRow("udisks") << QStringLiteral("/run/media/alex/Data") << QByteArray("ext4") << true;
     QTest::newRow("mnt") << QStringLiteral("/mnt/backup") << QByteArray("btrfs") << true;
-    QTest::newRow("home-partition") << QStringLiteral("/home") << QByteArray("ext4") << true;
+    // /home is reachable through "Home"; btrfs subvolumes of the system disk
+    // (CachyOS, Arch, openSUSE) are not drives.
+    QTest::newRow("home-partition") << QStringLiteral("/home") << QByteArray("ext4") << false;
+    QTest::newRow("btrfs-root-subvol") << QStringLiteral("/root") << QByteArray("btrfs") << false;
+    QTest::newRow("btrfs-srv") << QStringLiteral("/srv") << QByteArray("btrfs") << false;
+    QTest::newRow("btrfs-var-cache")
+        << QStringLiteral("/var/cache") << QByteArray("btrfs") << false;
+    QTest::newRow("btrfs-var-log") << QStringLiteral("/var/log") << QByteArray("btrfs") << false;
+    QTest::newRow("drive-in-home")
+        << QStringLiteral("/home/alex/Games") << QByteArray("ext4") << true;
     QTest::newRow("root") << QStringLiteral("/") << QByteArray("ext4") << false;
     QTest::newRow("snap") << QStringLiteral("/snap/core22/1380") << QByteArray("squashfs") << false;
     QTest::newRow("snap-fuse") << QStringLiteral("/snap/x/1") << QByteArray("fuse.snapfuse")

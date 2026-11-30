@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(Fylix
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "A modern, lightweight Linux file manager"
     LANGUAGES CXX
 )
@@ -18,6 +18,18 @@ include(GNUInstallDirs)
 include(CTest)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
+
+# Optional: KDE's KWindowSystem lets Fylix request background blur from KWin
+# (Plasma on X11 and Wayland). Without it everything else still works.
+option(FYLIX_ENABLE_BLUR "Request window blur through KWindowSystem when available" ON)
+if(FYLIX_ENABLE_BLUR)
+    find_package(KF6WindowSystem QUIET)
+endif()
+if(KF6WindowSystem_FOUND)
+    message(STATUS "Fylix: KWindowSystem found, blur behind translucent windows enabled")
+else()
+    message(STATUS "Fylix: KWindowSystem not found, building without KDE blur support")
+endif()
 
 set(FYLIX_WARNING_FLAGS
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic;-Wconversion;-Wshadow>
@@ -41,12 +53,28 @@ add_library(fylix_core STATIC
     src/ui/Sidebar.cpp
     src/ui/Sidebar.h
 
+    src/ui/Icons.cpp
+    src/ui/Icons.h
+    src/ui/ItemDelegates.cpp
+    src/ui/ItemDelegates.h
+    src/ui/PathBar.cpp
+    src/ui/PathBar.h
+    src/ui/SettingsDialog.cpp
+    src/ui/SettingsDialog.h
+
+    src/platform/WindowEffects.cpp
+    src/platform/WindowEffects.h
+
     src/themes/ThemeManager.cpp
     src/themes/ThemeManager.h
 )
 
 target_include_directories(fylix_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(fylix_core PUBLIC Qt6::Widgets)
+if(KF6WindowSystem_FOUND)
+    target_link_libraries(fylix_core PRIVATE KF6::WindowSystem)
+    target_compile_definitions(fylix_core PRIVATE FYLIX_HAVE_KWINDOWSYSTEM)
+endif()
 target_compile_options(fylix_core PRIVATE ${FYLIX_WARNING_FLAGS})
 
 add_executable(fylix
@@ -91,6 +119,7 @@ if(BUILD_TESTING)
         tst_filebrowser
         tst_sidebar
         tst_mainwindow
+        tst_appearance
         tst_stress
     )
 

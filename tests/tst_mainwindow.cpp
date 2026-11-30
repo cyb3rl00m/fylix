@@ -112,8 +112,9 @@ void MainWindowTest::ctrlAInLocationBarSelectsTextNotFiles() {
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
 
+    // Ctrl+L switches the breadcrumb bar to its text field.
+    QTest::keyClick(&window, Qt::Key_L, Qt::ControlModifier);
     QLineEdit* edit = window.locationEdit();
-    edit->setFocus();
     QTRY_VERIFY(edit->hasFocus());
     edit->deselect();
 

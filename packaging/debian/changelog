@@ -1,3 +1,12 @@
+fylix (0.2.0-1) unstable; urgency=medium
+
+  * New interface: full-height sidebar, header bar with breadcrumbs, own
+    icon set, rounded selection, hidden tab bar for a single tab.
+  * Twelve built-in themes, adjustable window opacity and KDE blur.
+  * Faster status updates in very large folders.
+
+ -- Fylix File Manager contributors <maintainers@fylix.invalid>  Mon, 30 Nov 2026 17:30:00 +0100
+
 fylix (0.1.0-1) unstable; urgency=medium
 
   * Initial packaging of Fylix File Manager.

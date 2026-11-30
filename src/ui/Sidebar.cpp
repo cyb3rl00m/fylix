@@ -1,5 +1,9 @@
 #include "Sidebar.h"
 
+#include "Icons.h"
+#include "ItemDelegates.h"
+#include "themes/ThemeManager.h"
+
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -11,6 +15,7 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMimeData>
+#include <QPainter>
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
@@ -25,14 +30,77 @@ constexpr Qt::ItemFlags FixedItemFlags = Qt::ItemIsEnabled | Qt::ItemIsSelectabl
 constexpr Qt::ItemFlags BookmarkItemFlags =
     Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
 
+// Paints section titles as small muted labels and entries as rounded rows,
+// with the accent colour for the selected place.
+class SidebarDelegate final : public QStyledItemDelegate {
+  public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        if (!index.parent().isValid()) {
+            return {option.rect.width(), index.row() == 0 ? 28 : 38};
+        }
+        return {option.rect.width(), 32};
+    }
+
+    void paint(QPainter* painter,
+               const QStyleOptionViewItem& styleOption,
+               const QModelIndex& index) const override {
+        QStyleOptionViewItem option(styleOption);
+        initStyleOption(&option, index);
+        const QRect rect = option.rect;
+
+        painter->save();
+        if (!index.parent().isValid()) {
+            QFont font = option.font;
+            font.setPointSizeF(font.pointSizeF() * 0.86);
+            font.setWeight(QFont::DemiBold);
+            font.setCapitalization(QFont::AllUppercase);
+            font.setLetterSpacing(QFont::PercentageSpacing, 106);
+            painter->setFont(font);
+            painter->setPen(option.palette.color(QPalette::PlaceholderText));
+            painter->drawText(
+                rect.adjusted(18, 0, -12, -6), Qt::AlignLeft | Qt::AlignBottom, option.text);
+            painter->restore();
+            return;
+        }
+
+        paintItemBackground(painter, QRectF(rect).adjusted(8, 1, -8, -1), option, 8);
+
+        const bool selected = option.state.testFlag(QStyle::State_Selected);
+        const QRect iconRect(rect.x() + 18, rect.y() + (rect.height() - 18) / 2, 18, 18);
+        option.icon.paint(
+            painter, iconRect, Qt::AlignCenter, selected ? QIcon::Selected : QIcon::Normal);
+
+        const QRect textRect = rect.adjusted(46, 0, -14, 0);
+        painter->setPen(option.palette.color(QPalette::Text));
+        if (selected) {
+            QFont font = option.font;
+            font.setWeight(QFont::DemiBold);
+            painter->setFont(font);
+        }
+        painter->drawText(
+            textRect,
+            Qt::AlignLeft | Qt::AlignVCenter,
+            painter->fontMetrics().elidedText(option.text, Qt::ElideRight, textRect.width()));
+        painter->restore();
+    }
+};
+
 } // namespace
 
 Sidebar::Sidebar(QWidget* parent) : QTreeWidget(parent) {
     setObjectName(QStringLiteral("navigationSidebar"));
     setHeaderHidden(true);
-    setRootIsDecorated(true);
-    setIndentation(16);
-    setAnimated(true);
+    setRootIsDecorated(false);
+    setItemsExpandable(false);
+    setIndentation(0);
+    setFrameShape(QFrame::NoFrame);
+    setMouseTracking(true);
+    setIconSize(QSize(18, 18));
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    viewport()->setAutoFillBackground(false);
+    setItemDelegate(new SidebarDelegate(this));
     setUniformRowHeights(true);
     setSelectionMode(QAbstractItemView::SingleSelection);
 
@@ -47,7 +115,7 @@ Sidebar::Sidebar(QWidget* parent) : QTreeWidget(parent) {
     setDefaultDropAction(Qt::MoveAction);
     invisibleRootItem()->setFlags(Qt::ItemIsEnabled);
 
-    m_locationsSection = new QTreeWidgetItem(this, {QStringLiteral("Locations")});
+    m_locationsSection = new QTreeWidgetItem(this, {QStringLiteral("Places")});
     m_locationsSection->setFlags(Qt::ItemIsEnabled);
     m_locationsSection->setExpanded(true);
 
@@ -99,21 +167,27 @@ QStringList Sidebar::devicePaths() const {
 void Sidebar::setupLocations() {
     const QString home = QDir::homePath();
 
-    addLocationItem(m_locationsSection, QStringLiteral("Home"), home, QStringLiteral("user-home"));
+    addLocationItem(
+        m_locationsSection, QStringLiteral("Home"), home, Icons::icon(Icons::Name::Home));
 
-    const QList<QPair<QString, QStandardPaths::StandardLocation>> directories = {
-        {QStringLiteral("Desktop"), QStandardPaths::DesktopLocation},
-        {QStringLiteral("Documents"), QStandardPaths::DocumentsLocation},
-        {QStringLiteral("Downloads"), QStandardPaths::DownloadLocation},
-        {QStringLiteral("Pictures"), QStandardPaths::PicturesLocation},
-        {QStringLiteral("Music"), QStandardPaths::MusicLocation},
-        {QStringLiteral("Videos"), QStandardPaths::MoviesLocation}};
+    struct Place {
+        QString label;
+        QStandardPaths::StandardLocation location;
+        Icons::Name icon;
+    };
+    const QList<Place> directories = {
+        {QStringLiteral("Desktop"), QStandardPaths::DesktopLocation, Icons::Name::Desktop},
+        {QStringLiteral("Documents"), QStandardPaths::DocumentsLocation, Icons::Name::Documents},
+        {QStringLiteral("Downloads"), QStandardPaths::DownloadLocation, Icons::Name::Downloads},
+        {QStringLiteral("Pictures"), QStandardPaths::PicturesLocation, Icons::Name::Pictures},
+        {QStringLiteral("Music"), QStandardPaths::MusicLocation, Icons::Name::Music},
+        {QStringLiteral("Videos"), QStandardPaths::MoviesLocation, Icons::Name::Videos}};
 
     QSet<QString> addedPaths;
     addedPaths.insert(QDir::cleanPath(home));
 
     for (const auto& entry : directories) {
-        const QString path = QStandardPaths::writableLocation(entry.second);
+        const QString path = QStandardPaths::writableLocation(entry.location);
         if (path.isEmpty() || !QFileInfo(path).isDir()) {
             continue;
         }
@@ -124,7 +198,7 @@ void Sidebar::setupLocations() {
         }
 
         addedPaths.insert(cleanPath);
-        addLocationItem(m_locationsSection, entry.first, cleanPath, QStringLiteral("folder"));
+        addLocationItem(m_locationsSection, entry.label, cleanPath, Icons::icon(entry.icon));
     }
 
     const QString trashPath =
@@ -135,13 +209,13 @@ void Sidebar::setupLocations() {
         addLocationItem(m_locationsSection,
                         QStringLiteral("Trash"),
                         QDir::cleanPath(trashPath),
-                        QStringLiteral("user-trash"));
+                        Icons::icon(Icons::Name::Trash));
     }
 
     addLocationItem(m_locationsSection,
-                    QStringLiteral("Root Filesystem"),
+                    QStringLiteral("File System"),
                     QStringLiteral("/"),
-                    QStringLiteral("drive-harddisk"));
+                    Icons::icon(Icons::Name::Drive));
 }
 
 bool Sidebar::isUserVisibleVolume(const QString& mountPath, const QByteArray& fileSystemType) {
@@ -167,7 +241,23 @@ bool Sidebar::isUserVisibleVolume(const QString& mountPath, const QByteArray& fi
         return false;
     }
 
+    // System directories that are often separate mounts (btrfs subvolumes on
+    // Arch/CachyOS/openSUSE, LVM volumes) but are not "drives" to a user.
+    // /home is reachable through Home already.
+    static const QStringList hiddenExact = {QStringLiteral("/home")};
+    if (hiddenExact.contains(mountPath)) {
+        return false;
+    }
+
     static const QStringList hiddenPrefixes = {QStringLiteral("/boot"),
+                                               QStringLiteral("/root"),
+                                               QStringLiteral("/srv"),
+                                               QStringLiteral("/opt"),
+                                               QStringLiteral("/usr"),
+                                               QStringLiteral("/var"),
+                                               QStringLiteral("/tmp"),
+                                               QStringLiteral("/nix"),
+                                               QStringLiteral("/gnu"),
                                                QStringLiteral("/snap"),
                                                QStringLiteral("/var/snap"),
                                                QStringLiteral("/var/lib"),
@@ -197,10 +287,12 @@ void Sidebar::refreshDevices() {
         QString path;
         QString label;
         QString tooltip;
+        bool removable = false;
     };
 
     QList<Volume> volumes;
     QSet<QString> knownMountPoints;
+    const QByteArray rootDevice = QStorageInfo::root().device();
 
     for (const QStorageInfo& storage : QStorageInfo::mountedVolumes()) {
         if (!storage.isValid() || !storage.isReady()) {
@@ -213,9 +305,20 @@ void Sidebar::refreshDevices() {
             continue;
         }
 
+        // Another subvolume of the system disk is not a separate drive.
+        const bool userMountArea = mountPath.startsWith(QStringLiteral("/media/")) ||
+                                   mountPath.startsWith(QStringLiteral("/run/media/")) ||
+                                   mountPath.startsWith(QStringLiteral("/mnt/"));
+        if (!userMountArea && !rootDevice.isEmpty() && storage.device() == rootDevice) {
+            continue;
+        }
+
         knownMountPoints.insert(mountPath);
 
-        QString label = storage.displayName();
+        QString label = storage.name();
+        if (label.isEmpty()) {
+            label = QFileInfo(mountPath).fileName();
+        }
         if (label.isEmpty()) {
             label = mountPath;
         }
@@ -227,7 +330,9 @@ void Sidebar::refreshDevices() {
                                          locale.formattedDataSize(storage.bytesAvailable()),
                                          locale.formattedDataSize(storage.bytesTotal()));
 
-        volumes.append({mountPath, label, tooltip});
+        const bool removable = mountPath.startsWith(QStringLiteral("/media/")) ||
+                               mountPath.startsWith(QStringLiteral("/run/media/"));
+        volumes.append({mountPath, label, tooltip, removable});
     }
 
     // Rebuilding the list while nothing changed would reset the user's selection.
@@ -244,7 +349,8 @@ void Sidebar::refreshDevices() {
     for (const Volume& volume : volumes) {
         auto* item = new QTreeWidgetItem(m_devicesSection);
         item->setText(0, volume.label);
-        item->setIcon(0, QIcon::fromTheme(QStringLiteral("drive-removable-media")));
+        item->setIcon(0,
+                      Icons::icon(volume.removable ? Icons::Name::Removable : Icons::Name::Drive));
         item->setData(0, PathRole, volume.path);
         item->setToolTip(0, volume.tooltip);
         item->setFlags(FixedItemFlags);
@@ -254,10 +360,10 @@ void Sidebar::refreshDevices() {
 void Sidebar::addLocationItem(QTreeWidgetItem* section,
                               const QString& label,
                               const QString& path,
-                              const QString& iconName) {
+                              const QIcon& icon) {
     auto* item = new QTreeWidgetItem(section);
     item->setText(0, label);
-    item->setIcon(0, QIcon::fromTheme(iconName));
+    item->setIcon(0, icon);
     item->setData(0, PathRole, path);
     item->setToolTip(0, path);
     item->setFlags(FixedItemFlags);
@@ -285,7 +391,7 @@ bool Sidebar::addBookmark(const QString& path, const QString& label) {
 
     auto* item = new QTreeWidgetItem(m_bookmarksSection);
     item->setText(0, displayName);
-    item->setIcon(0, QIcon::fromTheme(QStringLiteral("folder-bookmark")));
+    item->setIcon(0, Icons::icon(Icons::Name::Bookmark));
     item->setData(0, PathRole, cleanPath);
     item->setData(0, BookmarkRole, true);
     item->setToolTip(0, cleanPath);
@@ -352,7 +458,7 @@ void Sidebar::loadBookmarks() {
 
         auto* item = new QTreeWidgetItem(m_bookmarksSection);
         item->setText(0, displayName);
-        item->setIcon(0, QIcon::fromTheme(QStringLiteral("folder-bookmark")));
+        item->setIcon(0, Icons::icon(Icons::Name::Bookmark));
         item->setData(0, PathRole, path);
         item->setData(0, BookmarkRole, true);
         item->setToolTip(0, path);
@@ -392,6 +498,7 @@ void Sidebar::showItemContextMenu(const QPoint& position) {
     }
 
     QMenu menu(this);
+    ThemeManager::prepareMenu(&menu);
 
     if (item->data(0, BookmarkRole).toBool()) {
         QAction* renameAction = menu.addAction(QStringLiteral("Rename Bookmark"));
@@ -407,8 +514,8 @@ void Sidebar::showItemContextMenu(const QPoint& position) {
         return;
     }
 
-    QAction* bookmarkAction = menu.addAction(QIcon::fromTheme(QStringLiteral("folder-bookmark")),
-                                             QStringLiteral("Add to Bookmarks"));
+    QAction* bookmarkAction =
+        menu.addAction(Icons::icon(Icons::Name::Bookmark), QStringLiteral("Add to Bookmarks"));
     bookmarkAction->setEnabled(!bookmarkPaths().contains(QDir::cleanPath(path)));
 
     QAction* chosenAction = menu.exec(viewport()->mapToGlobal(position));
@@ -499,4 +606,31 @@ void Sidebar::dropEvent(QDropEvent* event) {
     // section accepts drops, so this is a reorder.
     QTreeWidget::dropEvent(event);
     saveBookmarks();
+}
+
+void Sidebar::setCurrentLocation(const QString& path) {
+    const QString cleanPath = QDir::cleanPath(path);
+    QTreeWidgetItem* match = nullptr;
+
+    for (QTreeWidgetItem* section : {m_locationsSection, m_bookmarksSection, m_devicesSection}) {
+        for (int index = 0; index < section->childCount() && match == nullptr; ++index) {
+            QTreeWidgetItem* item = section->child(index);
+            if (item->data(0, PathRole).toString() == cleanPath) {
+                match = item;
+            }
+        }
+    }
+
+    const QSignalBlocker blocker(this);
+    if (match != nullptr) {
+        setCurrentItem(match);
+    } else {
+        clearSelection();
+        setCurrentItem(nullptr);
+    }
+}
+
+QString Sidebar::selectedPath() const {
+    const QList<QTreeWidgetItem*> items = selectedItems();
+    return items.isEmpty() ? QString() : items.constFirst()->data(0, PathRole).toString();
 }

@@ -157,6 +157,7 @@ void FileBrowserTest::selectedPathsWorksInListViews() {
 
         browser.selectAll();
         QCOMPARE(browser.selectedPaths().size(), 3);
+        QCOMPARE(browser.selectedItemCount(), 3);
     }
 }
 

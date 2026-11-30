@@ -4,6 +4,7 @@
 #include "ui/BrowserTab.h"
 #include "ui/FileBrowser.h"
 
+#include <QAbstractItemView>
 #include <QAction>
 #include <QDir>
 #include <QDirIterator>
@@ -11,6 +12,7 @@
 #include <QFile>
 #include <QLineEdit>
 #include <QRandomGenerator>
+#include <QScrollBar>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -27,6 +29,7 @@ class StressTest final : public QObject {
     void randomOperations();
     void rapidTabChurn();
     void browsesRealSystemDirectories();
+    void largeFolderStaysFast();
 
   private:
     void buildTree(const QString& root, int depth, int breadth);
@@ -273,6 +276,61 @@ void StressTest::browsesRealSystemDirectories() {
             checkInvariants(window, candidate);
         }
     }
+}
+
+void StressTest::largeFolderStaysFast() {
+    // 20,000 entries: loading must not block, and painting a full screen of
+    // items must stay well under a frame budget in every view mode.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const int count = 20000;
+    for (int i = 0; i < count; ++i) {
+        QFile file(QDir(directory.path())
+                       .filePath(QStringLiteral("file-%1-with-a-longer-name.txt").arg(i)));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+    }
+
+    MainWindow window({directory.path()});
+    window.resize(1280, 800);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    FileBrowser* browser = window.currentBrowserTab()->browser();
+    QElapsedTimer timer;
+    timer.start();
+    QTRY_COMPARE_WITH_TIMEOUT(
+        browser->model()->rowCount(browser->model()->index(directory.path())), count, 30000);
+    const qint64 loadMs = timer.elapsed();
+
+    for (const auto mode : {FileBrowser::ViewMode::Icons,
+                            FileBrowser::ViewMode::Details,
+                            FileBrowser::ViewMode::Compact}) {
+        browser->setViewMode(mode);
+        QAbstractItemView* view = browser->activeView();
+        QCoreApplication::processEvents();
+        (void)view->viewport()->grab(); // first paint lays items out
+
+        timer.restart();
+        const int frames = 20;
+        for (int frame = 0; frame < frames; ++frame) {
+            view->verticalScrollBar()->setValue(view->verticalScrollBar()->maximum() * frame /
+                                                frames);
+            (void)view->viewport()->grab();
+        }
+        const qint64 perFrame = timer.elapsed() / frames;
+        qInfo("large folder: view mode %d paints a full viewport in %lld ms",
+              static_cast<int>(mode),
+              perFrame);
+        QVERIFY2(perFrame < 250, "painting a large folder is too slow");
+    }
+
+    timer.restart();
+    browser->selectAll();
+    (void)browser->statusText();
+    qInfo("large folder: %d entries loaded in %lld ms, select-all + status in %lld ms",
+          count,
+          loadMs,
+          timer.elapsed());
 }
 
 QTEST_MAIN(StressTest)

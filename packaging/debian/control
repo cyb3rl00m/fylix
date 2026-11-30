@@ -15,7 +15,8 @@ Package: fylix
 Architecture: any
 Depends:
  ${shlibs:Depends},
- ${misc:Depends}
+ ${misc:Depends},
+ libqt6svg6
 Description: modern lightweight Linux file manager
  Fylix is a native Linux file manager built with C++20 and Qt 6 Widgets.
  It provides a graphical interface for browsing files and directories

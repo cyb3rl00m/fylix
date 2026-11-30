@@ -21,8 +21,7 @@ Describe the important technical decisions.
 
 ## Testing
 
-- [ ] The project builds successfully.
-- [ ] Automated tests pass.
+- [ ] `bash scripts/check.sh` passes (build, formatting and tests).
 - [ ] New functionality has appropriate tests.
 - [ ] Filesystem tests use temporary directories.
 - [ ] No destructive test touches personal data.

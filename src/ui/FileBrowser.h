@@ -28,6 +28,9 @@ class FileBrowser final : public QWidget {
     [[nodiscard]] ViewMode viewMode() const noexcept;
     [[nodiscard]] QAbstractItemView* activeView() const;
     [[nodiscard]] QStringList selectedPaths() const;
+    [[nodiscard]] qsizetype selectedItemCount() const;
+    // "12.3 GB free of 500 GB" for the volume holding the current folder.
+    [[nodiscard]] QString freeSpaceText() const;
 
     // Returns false (and changes nothing) when path is not an existing directory.
     bool setDirectory(const QString& path);
@@ -45,6 +48,10 @@ class FileBrowser final : public QWidget {
     void directoryChanged(const QString& path);
     void contentsChanged();
     void selectionChanged();
+    void openInNewTabRequested(const QString& path);
+
+  protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
   private:
     void handleActivation(const QModelIndex& index);
