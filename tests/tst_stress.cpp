@@ -3,9 +3,11 @@
 #include "filesystem/DirectoryModel.h"
 #include "filesystem/FileClipboard.h"
 #include "filesystem/Jobs.h"
+#include "filesystem/Search.h"
 #include "mainwindow/MainWindow.h"
 #include "ui/BrowserTab.h"
 #include "ui/FileBrowser.h"
+#include "ui/PathListModel.h"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -85,7 +87,7 @@ void StressTest::checkInvariants(MainWindow& window, const QString& context) {
     QVERIFY2(window.tabWidget()->count() >= 1, where.constData());
 
     for (int i = 0; i < window.tabWidget()->count(); ++i) {
-        auto* tab = qobject_cast<BrowserTab*>(window.tabWidget()->widget(i));
+        auto* tab = window.browserTabAt(i);
         QVERIFY2(tab != nullptr, where.constData());
 
         const QVector<QString> history = tab->history();
@@ -140,7 +142,7 @@ void StressTest::randomOperations() {
     for (int step = 0; step < steps; ++step) {
         BrowserTab* tab = window.currentBrowserTab();
         QVERIFY(tab != nullptr);
-        const int op = random.bounded(19);
+        const int op = random.bounded(23);
         QString context =
             QStringLiteral("step %1 op %2 at %3").arg(step).arg(op).arg(tab->currentPath());
 
@@ -222,7 +224,9 @@ void StressTest::randomOperations() {
             // background while the other operations keep going (including
             // deleting folders underneath them).
             FileBrowser* browser = tab->browser();
-            if (!tab->currentPath().startsWith(QDir::cleanPath(m_root.path())) ||
+            // Results lists can hold folders from anywhere (even /tmp itself).
+            if (browser->isShowingList() ||
+                !tab->currentPath().startsWith(QDir::cleanPath(m_root.path())) ||
                 directories.size() > 400) {
                 break;
             }
@@ -279,6 +283,39 @@ void StressTest::randomOperations() {
             JobManager::instance().waitForIdle(20000);
             directories = allDirectories();
             break;
+        case 19:
+            // Split or unsplit; the other pane keeps working.
+            window.toggleSplit();
+            break;
+        case 20: {
+            // Start a search and leave it running while other steps happen
+            // (tabs may close under it).
+            Search::Query query;
+            query.roots = {random.bounded(4) == 0 ? m_root.path() : tab->currentPath()};
+            query.text = QString(QChar(u'a' + int(random.bounded(26))));
+            query.type = static_cast<Search::Type>(random.bounded(8));
+            tab->browser()->runSearch(query);
+            break;
+        }
+        case 21:
+            random.bounded(2) == 0 ? tab->browser()->showRecentLocations()
+                                   : tab->browser()->showRecentFiles();
+            break;
+        case 22: {
+            // Results are a list like any other: select, menu, close.
+            FileBrowser* browser = tab->browser();
+            if (browser->isShowingList() && browser->listModel()->rowCount() > 0) {
+                browser->activeView()->selectionModel()->select(
+                    browser->listModel()->index(
+                        int(random.bounded(browser->listModel()->rowCount())), 0),
+                    QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+                QMenu menu;
+                browser->populateContextMenu(&menu, true);
+                browser->setZoomLevel(int(random.bounded(5)));
+            }
+            browser->closeList();
+            break;
+        }
         }
 
         QCoreApplication::processEvents(QEventLoop::AllEvents, 5);

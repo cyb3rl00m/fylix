@@ -26,6 +26,8 @@ class BrowserTab final : public QWidget {
     void goForward();
     void goUp();
     void refresh();
+    // A thin accent line marks the active pane of a split tab.
+    void setActiveIndicator(bool active);
 
   signals:
     void locationChanged(const QString& path);
@@ -36,6 +38,7 @@ class BrowserTab final : public QWidget {
     void stepHistory(int direction);
 
     FileBrowser* m_browser = nullptr;
+    QWidget* m_indicator = nullptr;
     QVector<QString> m_history;
     qsizetype m_historyIndex = -1;
 };

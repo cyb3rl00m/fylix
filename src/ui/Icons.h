@@ -52,6 +52,17 @@ enum class Name {
     Link,
     MoveTo,
     SelectAll,
+    Search,
+    Split,
+    Menu,
+    Network,
+    Recent,
+    Phone,
+    Filter,
+    Undo,
+    Redo,
+    Eject,
+    Window,
 };
 
 [[nodiscard]] QIcon icon(Name name);

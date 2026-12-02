@@ -1,5 +1,5 @@
 pkgname=fylix
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="A fast, lightweight Qt 6 file manager with built-in themes, transparency and blur"
 arch=('x86_64' 'aarch64')
@@ -9,7 +9,14 @@ depends=('qt6-base' 'qt6-svg' 'kwindowsystem' 'libarchive')
 optdepends=('7zip: 7z archives, encrypted archives and password-protected compression'
             'unrar: best support for RAR archives'
             'zstd: faster .tar.zst archives'
-            'konsole: Open Terminal Here (any common terminal works)')
+            'konsole: Open Terminal Here (any common terminal works)'
+            'udisks2: list, mount and eject drives'
+            'kdeconnect: browse paired phones'
+            'kio-fuse: network shares (SMB, SFTP, FTP, WebDAV) on KDE'
+            'gvfs-smb: network shares through gvfs'
+            'sshfs: SFTP without kio-fuse or gvfs'
+            'plocate: instant searches everywhere'
+            'avahi: find servers on the network')
 makedepends=('cmake' 'ninja')
 source=()
 sha256sums=()

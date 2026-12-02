@@ -5,6 +5,40 @@ All notable changes to Fylix are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-02
+
+### Added
+
+- Split view (F3, or the Split button): two panes per tab, each with its own history. The active
+  pane is marked and drives the path bar; right-click offers Copy/Move to Other Pane.
+- Search (Ctrl+F, or the search button): by name in this folder, in Home or everywhere, as you
+  type, on a background thread. Words, `*` and `?` wildcards, filters for type, date and size, and
+  hidden files. "Everywhere" uses plocate when installed. Results open, drag and have a menu with
+  Open Containing Folder.
+- Devices from UDisks2: every partition, mounted or not (click to mount), with usage bars, Unmount,
+  and an eject button / Safely Remove for USB drives. Phones from KDE Connect (opened through its
+  SFTP mount) and gvfs MTP/PTP devices.
+- Remote section: Connect to Server for SMB, SFTP, FTP, WebDAV and NFS through kio-fuse, gvfs or
+  sshfs, with servers found by Avahi; saved connections; mounted shares with Disconnect.
+- Recent section: Recent Files (from recently-used.xbel and KDE's RecentDocuments) and Recent
+  Locations.
+- Trash: Empty Trash (sidebar, background menu, Trash bar), Restore to the original location, and
+  Delete instead of Move to Trash inside the Trash.
+- Main menu (☰) modelled on Dolphin's: Create New (text file, templates from ~/Templates, links to
+  files and URLs), Select Files and Folders mode, Actions for the selection, Undo/Redo, Filter bar
+  (Ctrl+I), New Window (Ctrl+N), Open Terminal, Show Panels (Places F9, Status Bar), View (sort
+  by, zoom), Go, Configure (Keyboard Shortcuts list), Help (handbook, bug report, About), Quit.
+- Undo and redo for renames, moves, copies, created items, duplicates, archives, links, Move to
+  Trash and Restore. Undoing a creation moves it to the Trash.
+- Zoom levels (Ctrl +/−/0) and sort order, remembered between sessions.
+- Fake UDisks2/KDE Connect D-Bus services for the tests (tests/data/fake-desktop-services.py).
+
+### Changed
+
+- The header bar now has Split, Search and the main menu; New Folder and Hidden Files moved into
+  the menus (their shortcuts are unchanged).
+- New folders and files are selected after creation.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

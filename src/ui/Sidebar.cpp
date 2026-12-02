@@ -2,8 +2,13 @@
 
 #include "Icons.h"
 #include "ItemDelegates.h"
+#include "filesystem/Trash.h"
+#include "platform/Devices.h"
+#include "platform/Network.h"
 #include "themes/ThemeManager.h"
+#include "ui/FileDialogs.h"
 
+#include <QApplication>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -14,8 +19,11 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
@@ -23,12 +31,19 @@
 #include <QTimer>
 #include <QTreeWidgetItem>
 #include <QUrl>
+#include <tuple>
 
 namespace {
 
 constexpr Qt::ItemFlags FixedItemFlags = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
 constexpr Qt::ItemFlags BookmarkItemFlags =
     Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
+
+// Paint-only roles for devices.
+constexpr int UsageRole = Qt::UserRole + 10;   // used fraction 0..1, or absent
+constexpr int MountedRole = Qt::UserRole + 11; // false: drawn muted
+constexpr int EjectRole = Qt::UserRole + 12;   // shows an eject button
+constexpr int EjectWidth = 30;
 
 // Paints section titles as small muted labels and entries as rounded rows,
 // with the accent colour for the selected place.
@@ -72,8 +87,14 @@ class SidebarDelegate final : public QStyledItemDelegate {
         option.icon.paint(
             painter, iconRect, Qt::AlignCenter, selected ? QIcon::Selected : QIcon::Normal);
 
-        const QRect textRect = rect.adjusted(46, 0, -14, 0);
-        painter->setPen(option.palette.color(QPalette::Text));
+        const bool eject = index.data(EjectRole).toBool();
+        const QVariant usage = index.data(UsageRole);
+        QRect textRect = rect.adjusted(46, 0, eject ? -EjectWidth - 4 : -14, 0);
+        if (usage.isValid()) {
+            textRect.adjust(0, -1, 0, -7);
+        }
+        const bool mounted = index.data(MountedRole).isNull() || index.data(MountedRole).toBool();
+        painter->setPen(option.palette.color(mounted ? QPalette::Text : QPalette::PlaceholderText));
         if (selected) {
             QFont font = option.font;
             font.setWeight(QFont::DemiBold);
@@ -83,6 +104,27 @@ class SidebarDelegate final : public QStyledItemDelegate {
             textRect,
             Qt::AlignLeft | Qt::AlignVCenter,
             painter->fontMetrics().elidedText(option.text, Qt::ElideRight, textRect.width()));
+
+        if (usage.isValid()) {
+            // Capacity bar, as in Dolphin; red when nearly full.
+            const double used = qBound(0.0, usage.toDouble(), 1.0);
+            const QRectF track(textRect.left(), rect.bottom() - 8.5, textRect.width(), 3);
+            QColor trackColor = option.palette.color(QPalette::Text);
+            trackColor.setAlpha(40);
+            painter->setPen(Qt::NoPen);
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setBrush(trackColor);
+            painter->drawRoundedRect(track, 1.5, 1.5);
+            painter->setBrush(used > 0.92 ? QColor(0xe0, 0x6c, 0x75)
+                                          : option.palette.color(QPalette::Highlight));
+            painter->drawRoundedRect(
+                QRectF(track.left(), track.top(), track.width() * used, track.height()), 1.5, 1.5);
+        }
+        if (eject) {
+            const QRect ejectRect(
+                rect.right() - EjectWidth + 4, rect.y() + (rect.height() - 16) / 2, 16, 16);
+            Icons::icon(Icons::Name::Eject).paint(painter, ejectRect);
+        }
         painter->restore();
     }
 };
@@ -123,15 +165,39 @@ Sidebar::Sidebar(QWidget* parent) : QTreeWidget(parent) {
     m_bookmarksSection->setFlags(Qt::ItemIsEnabled | Qt::ItemIsDropEnabled);
     m_bookmarksSection->setExpanded(true);
 
+    m_remoteSection = new QTreeWidgetItem(this, {QStringLiteral("Remote")});
+    m_remoteSection->setFlags(Qt::ItemIsEnabled);
+    m_remoteSection->setExpanded(true);
+
+    m_recentSection = new QTreeWidgetItem(this, {QStringLiteral("Recent")});
+    m_recentSection->setFlags(Qt::ItemIsEnabled);
+    m_recentSection->setExpanded(true);
+
     m_devicesSection = new QTreeWidgetItem(this, {QStringLiteral("Devices")});
     m_devicesSection->setFlags(Qt::ItemIsEnabled);
     m_devicesSection->setExpanded(true);
 
     setupLocations();
     loadBookmarks();
-    refreshDevices();
 
-    // Pick up drives that are mounted or unmounted while Fylix is running.
+    for (const auto& [kind, label, icon] :
+         {std::tuple{Kind::RecentFiles, QStringLiteral("Recent Files"), Icons::Name::Recent},
+          std::tuple{
+              Kind::RecentLocations, QStringLiteral("Recent Locations"), Icons::Name::Folder}}) {
+        auto* item = new QTreeWidgetItem(m_recentSection);
+        item->setText(0, label);
+        item->setIcon(0, Icons::icon(icon));
+        item->setData(0, KindRole, static_cast<int>(kind));
+        item->setFlags(FixedItemFlags);
+    }
+
+    rebuildRemote();
+    rebuildDevices();
+    connect(
+        &DeviceManager::instance(), &DeviceManager::devicesChanged, this, &Sidebar::rebuildDevices);
+    DeviceManager::instance().refresh();
+
+    // Pick up drives, phones and shares that appear while Fylix is running.
     m_deviceTimer = new QTimer(this);
     m_deviceTimer->setInterval(4000);
     connect(m_deviceTimer, &QTimer::timeout, this, &Sidebar::refreshDevices);
@@ -146,6 +212,18 @@ Sidebar::Sidebar(QWidget* parent) : QTreeWidget(parent) {
 
 QTreeWidgetItem* Sidebar::bookmarksSection() const noexcept {
     return m_bookmarksSection;
+}
+
+QTreeWidgetItem* Sidebar::remoteSection() const noexcept {
+    return m_remoteSection;
+}
+
+QTreeWidgetItem* Sidebar::recentSection() const noexcept {
+    return m_recentSection;
+}
+
+QTreeWidgetItem* Sidebar::devicesSection() const noexcept {
+    return m_devicesSection;
 }
 
 QStringList Sidebar::bookmarkPaths() const {
@@ -219,142 +297,200 @@ void Sidebar::setupLocations() {
 }
 
 bool Sidebar::isUserVisibleVolume(const QString& mountPath, const QByteArray& fileSystemType) {
-    static const QSet<QByteArray> hiddenTypes = {"squashfs",
-                                                 "overlay",
-                                                 "tmpfs",
-                                                 "devtmpfs",
-                                                 "ramfs",
-                                                 "efivarfs",
-                                                 "autofs",
-                                                 "fuse.snapfuse",
-                                                 "fuse.portal",
-                                                 "fuse.gvfsd-fuse",
-                                                 "nsfs",
-                                                 "tracefs",
-                                                 "bpf"};
-
-    if (hiddenTypes.contains(fileSystemType)) {
-        return false;
-    }
-
-    if (mountPath.isEmpty() || mountPath == QStringLiteral("/")) {
-        return false;
-    }
-
-    // System directories that are often separate mounts (btrfs subvolumes on
-    // Arch/CachyOS/openSUSE, LVM volumes) but are not "drives" to a user.
-    // /home is reachable through Home already.
-    static const QStringList hiddenExact = {QStringLiteral("/home")};
-    if (hiddenExact.contains(mountPath)) {
-        return false;
-    }
-
-    static const QStringList hiddenPrefixes = {QStringLiteral("/boot"),
-                                               QStringLiteral("/root"),
-                                               QStringLiteral("/srv"),
-                                               QStringLiteral("/opt"),
-                                               QStringLiteral("/usr"),
-                                               QStringLiteral("/var"),
-                                               QStringLiteral("/tmp"),
-                                               QStringLiteral("/nix"),
-                                               QStringLiteral("/gnu"),
-                                               QStringLiteral("/snap"),
-                                               QStringLiteral("/var/snap"),
-                                               QStringLiteral("/var/lib"),
-                                               QStringLiteral("/proc"),
-                                               QStringLiteral("/sys"),
-                                               QStringLiteral("/dev"),
-                                               QStringLiteral("/efi"),
-                                               QStringLiteral("/recovery")};
-
-    for (const QString& prefix : hiddenPrefixes) {
-        if (mountPath == prefix || mountPath.startsWith(prefix + QLatin1Char('/'))) {
-            return false;
-        }
-    }
-
-    // Under /run only removable media mounted by udisks is interesting.
-    if (mountPath.startsWith(QStringLiteral("/run/")) &&
-        !mountPath.startsWith(QStringLiteral("/run/media/"))) {
-        return false;
-    }
-
-    return true;
+    return isUserVisibleMount(mountPath, fileSystemType);
 }
 
 void Sidebar::refreshDevices() {
-    struct Volume {
-        QString path;
-        QString label;
-        QString tooltip;
-        bool removable = false;
-    };
+    DeviceManager::instance().refresh();
+    rebuildRemote();
+}
 
-    QList<Volume> volumes;
-    QSet<QString> knownMountPoints;
-    const QByteArray rootDevice = QStorageInfo::root().device();
+void Sidebar::rebuildDevices() {
+    const QList<Device> devices = DeviceManager::instance().devices();
 
-    for (const QStorageInfo& storage : QStorageInfo::mountedVolumes()) {
-        if (!storage.isValid() || !storage.isReady()) {
-            continue;
+    QStringList ids;
+    for (const Device& device : devices) {
+        ids.append(device.id);
+    }
+    QStringList currentIds;
+    for (int index = 0; index < m_devicesSection->childCount(); ++index) {
+        currentIds.append(m_devicesSection->child(index)->data(0, IdRole).toString());
+    }
+    // Same devices: update in place so the selection and hover stay.
+    if (ids != currentIds) {
+        qDeleteAll(m_devicesSection->takeChildren());
+        for (int index = 0; index < devices.size(); ++index) {
+            auto* item = new QTreeWidgetItem(m_devicesSection);
+            item->setFlags(FixedItemFlags);
+            item->setData(0, KindRole, static_cast<int>(Kind::Device));
         }
+    }
 
-        const QString mountPath = QDir::cleanPath(storage.rootPath());
-        if (knownMountPoints.contains(mountPath) ||
-            !isUserVisibleVolume(mountPath, storage.fileSystemType())) {
-            continue;
+    for (int index = 0; index < devices.size(); ++index) {
+        const Device& device = devices.at(index);
+        QTreeWidgetItem* item = m_devicesSection->child(index);
+        item->setText(0, device.label);
+        item->setIcon(0,
+                      Icons::icon(device.kind == Device::Kind::Phone       ? Icons::Name::Phone
+                                  : device.kind == Device::Kind::Removable ? Icons::Name::Removable
+                                                                           : Icons::Name::Drive));
+        item->setData(0, IdRole, device.id);
+        item->setData(0, PathRole, device.mountPath);
+        item->setData(
+            0, MountedRole, !device.mountPath.isEmpty() || device.kind == Device::Kind::Phone);
+        item->setData(0, EjectRole, device.canEject);
+        if (device.bytesTotal > 0) {
+            item->setData(
+                0, UsageRole, 1.0 - double(device.bytesAvailable) / double(device.bytesTotal));
+        } else {
+            item->setData(0, UsageRole, QVariant());
         }
-
-        // Another subvolume of the system disk is not a separate drive.
-        const bool userMountArea = mountPath.startsWith(QStringLiteral("/media/")) ||
-                                   mountPath.startsWith(QStringLiteral("/run/media/")) ||
-                                   mountPath.startsWith(QStringLiteral("/mnt/"));
-        if (!userMountArea && !rootDevice.isEmpty() && storage.device() == rootDevice) {
-            continue;
-        }
-
-        knownMountPoints.insert(mountPath);
-
-        QString label = storage.name();
-        if (label.isEmpty()) {
-            label = QFileInfo(mountPath).fileName();
-        }
-        if (label.isEmpty()) {
-            label = mountPath;
-        }
-
         const QLocale locale;
-        const QString tooltip = QStringLiteral("%1\nFilesystem: %2\nAvailable: %3 of %4")
-                                    .arg(mountPath,
-                                         QString::fromLocal8Bit(storage.fileSystemType()),
-                                         locale.formattedDataSize(storage.bytesAvailable()),
-                                         locale.formattedDataSize(storage.bytesTotal()));
+        item->setToolTip(0,
+                         device.bytesTotal > 0
+                             ? QStringLiteral("%1\n%2 free of %3")
+                                   .arg(device.detail,
+                                        locale.formattedDataSize(device.bytesAvailable, 1),
+                                        locale.formattedDataSize(device.bytesTotal, 1))
+                             : device.detail);
+    }
+}
 
-        const bool removable = mountPath.startsWith(QStringLiteral("/media/")) ||
-                               mountPath.startsWith(QStringLiteral("/run/media/"));
-        volumes.append({mountPath, label, tooltip, removable});
+void Sidebar::rebuildRemote() {
+    struct Entry {
+        Kind kind;
+        QString label;
+        QString path;
+        QString id;
+    };
+    QList<Entry> entries{
+        {Kind::Network, QStringLiteral("Network"), QString(), QStringLiteral("network:")}};
+    const QList<Network::Share> shares = Network::mountedShares();
+    QSet<QString> mountedUrls;
+    for (const Network::Share& share : shares) {
+        mountedUrls.insert(share.url);
+    }
+    for (const Network::Place& place : Network::savedPlaces()) {
+        if (!mountedUrls.contains(place.url)) {
+            entries.append({Kind::RemotePlace, place.label, QString(), place.url});
+        }
+    }
+    for (const Network::Share& share : shares) {
+        entries.append({Kind::Share, share.label, share.path, share.url});
     }
 
-    // Rebuilding the list while nothing changed would reset the user's selection.
-    QStringList newPaths;
-    for (const Volume& volume : volumes) {
-        newPaths.append(volume.path);
+    QStringList ids;
+    for (const Entry& entry : entries) {
+        ids.append(entry.id + QLatin1Char('|') + entry.path + QLatin1Char('|') + entry.label);
     }
-    if (newPaths == devicePaths()) {
+    QStringList currentIds;
+    for (int index = 0; index < m_remoteSection->childCount(); ++index) {
+        const QTreeWidgetItem* item = m_remoteSection->child(index);
+        currentIds.append(item->data(0, IdRole).toString() + QLatin1Char('|') +
+                          item->data(0, PathRole).toString() + QLatin1Char('|') + item->text(0));
+    }
+    if (ids == currentIds) {
         return;
     }
 
-    qDeleteAll(m_devicesSection->takeChildren());
-
-    for (const Volume& volume : volumes) {
-        auto* item = new QTreeWidgetItem(m_devicesSection);
-        item->setText(0, volume.label);
-        item->setIcon(0,
-                      Icons::icon(volume.removable ? Icons::Name::Removable : Icons::Name::Drive));
-        item->setData(0, PathRole, volume.path);
-        item->setToolTip(0, volume.tooltip);
+    qDeleteAll(m_remoteSection->takeChildren());
+    for (const Entry& entry : entries) {
+        auto* item = new QTreeWidgetItem(m_remoteSection);
+        item->setText(0, entry.label);
+        item->setIcon(
+            0, Icons::icon(entry.kind == Kind::Share ? Icons::Name::Folder : Icons::Name::Network));
+        item->setData(0, KindRole, static_cast<int>(entry.kind));
+        item->setData(0, PathRole, entry.path);
+        item->setData(0, IdRole, entry.id);
+        item->setData(0, MountedRole, entry.kind != Kind::RemotePlace);
+        item->setToolTip(0,
+                         entry.kind == Kind::Network
+                             ? QStringLiteral("Connect to a server or network share")
+                             : entry.id);
         item->setFlags(FixedItemFlags);
     }
+}
+
+bool Sidebar::deviceFor(const QTreeWidgetItem* item, Device& device) const {
+    const QString id = item->data(0, IdRole).toString();
+    for (const Device& candidate : DeviceManager::instance().devices()) {
+        if (candidate.id == id) {
+            device = candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
+void Sidebar::openDevice(const Device& device) {
+    if (!device.mountPath.isEmpty() && device.kind != Device::Kind::Phone) {
+        emit locationActivated(device.mountPath);
+        return;
+    }
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    QPointer<Sidebar> self(this);
+    DeviceManager::instance().mount(
+        device, this, [self, label = device.label](const QString& path, const QString& error) {
+            QApplication::restoreOverrideCursor();
+            if (self == nullptr) {
+                return;
+            }
+            if (!error.isEmpty() || path.isEmpty()) {
+                QMessageBox::warning(
+                    self,
+                    QStringLiteral("Unable to Open \"%1\"").arg(label),
+                    error.isEmpty() ? QStringLiteral("The device could not be opened.") : error);
+                return;
+            }
+            emit self->locationActivated(path);
+        });
+}
+
+void Sidebar::ejectDevice(const Device& device) {
+    QPointer<Sidebar> self(this);
+    DeviceManager::instance().eject(
+        device, this, [self, label = device.label](const QString&, const QString& error) {
+            if (self == nullptr) {
+                return;
+            }
+            if (!error.isEmpty()) {
+                QMessageBox::warning(
+                    self, QStringLiteral("Unable to Eject \"%1\"").arg(label), error);
+            }
+        });
+}
+
+void Sidebar::connectToServer() {
+    NetworkDialog dialog(window());
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    if (dialog.saveToSidebar()) {
+        Network::savePlace({dialog.label(), dialog.url()});
+        rebuildRemote();
+    }
+    connectAndOpen(dialog.url(), dialog.user(), dialog.password());
+}
+
+void Sidebar::connectAndOpen(const QString& url, const QString& user, const QString& password) {
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    QPointer<Sidebar> self(this);
+    Network::connectTo(
+        url, user, password, this, [self, url](const QString& path, const QString& error) {
+            QApplication::restoreOverrideCursor();
+            if (self == nullptr) {
+                return;
+            }
+            self->rebuildRemote();
+            if (path.isEmpty()) {
+                QMessageBox::warning(
+                    self,
+                    QStringLiteral("Unable to Connect"),
+                    QStringLiteral("Fylix could not connect to %1.\n\n%2").arg(url, error));
+                return;
+            }
+            emit self->locationActivated(path);
+        });
 }
 
 void Sidebar::addLocationItem(QTreeWidgetItem* section,
@@ -487,59 +623,183 @@ void Sidebar::saveBookmarks() {
 
 void Sidebar::showItemContextMenu(const QPoint& position) {
     QTreeWidgetItem* item = itemAt(position);
-    if (item == nullptr || item == m_locationsSection || item == m_bookmarksSection ||
-        item == m_devicesSection) {
+    if (item == nullptr || item->parent() == nullptr) {
         return;
     }
 
     const QString path = item->data(0, PathRole).toString();
-    if (path.isEmpty()) {
-        return;
-    }
+    const auto kind = static_cast<Kind>(item->data(0, KindRole).toInt());
 
     QMenu menu(this);
     ThemeManager::prepareMenu(&menu);
 
-    if (item->data(0, BookmarkRole).toBool()) {
-        QAction* renameAction = menu.addAction(QStringLiteral("Rename Bookmark"));
-        QAction* removeAction = menu.addAction(QStringLiteral("Remove Bookmark"));
-
-        QAction* chosenAction = menu.exec(viewport()->mapToGlobal(position));
-
-        if (chosenAction == renameAction) {
-            renameBookmark(item);
-        } else if (chosenAction == removeAction) {
-            removeBookmark(item);
+    const auto addOpenInNewTab = [this, &menu, path]() {
+        if (!path.isEmpty()) {
+            QAction* action =
+                menu.addAction(Icons::icon(Icons::Name::NewTab), QStringLiteral("Open in New Tab"));
+            connect(action, &QAction::triggered, this, [this, path]() {
+                emit openInNewTabRequested(path);
+            });
         }
+    };
+
+    switch (kind) {
+    case Kind::Device: {
+        Device device;
+        if (!deviceFor(item, device)) {
+            return;
+        }
+        QAction* open = menu.addAction(Icons::icon(Icons::Name::Open), QStringLiteral("Open"));
+        connect(open, &QAction::triggered, this, [this, device]() { openDevice(device); });
+        addOpenInNewTab();
+        if (device.canUnmount) {
+            menu.addSeparator();
+            QAction* unmount =
+                menu.addAction(Icons::icon(Icons::Name::Eject),
+                               device.kind == Device::Kind::Phone ? QStringLiteral("Disconnect")
+                                                                  : QStringLiteral("Unmount"));
+            connect(unmount, &QAction::triggered, this, [this, device]() {
+                QPointer<Sidebar> self(this);
+                DeviceManager::instance().unmount(
+                    device, this, [self](const QString&, const QString& error) {
+                        if (self != nullptr && !error.isEmpty()) {
+                            QMessageBox::warning(self, QStringLiteral("Unable to Unmount"), error);
+                        }
+                    });
+            });
+        }
+        if (device.canEject) {
+            QAction* eject =
+                menu.addAction(Icons::icon(Icons::Name::Eject), QStringLiteral("Safely Remove"));
+            connect(eject, &QAction::triggered, this, [this, device]() { ejectDevice(device); });
+        }
+        break;
+    }
+    case Kind::Network: {
+        QAction* connectAction =
+            menu.addAction(Icons::icon(Icons::Name::Network), QStringLiteral("Connect to Server…"));
+        connect(connectAction, &QAction::triggered, this, &Sidebar::connectToServer);
+        break;
+    }
+    case Kind::RemotePlace: {
+        const QString url = item->data(0, IdRole).toString();
+        QAction* connectAction =
+            menu.addAction(Icons::icon(Icons::Name::Network), QStringLiteral("Connect"));
+        connect(
+            connectAction, &QAction::triggered, this, [this, item]() { activateItem(item, 0); });
+        QAction* remove =
+            menu.addAction(Icons::icon(Icons::Name::Close), QStringLiteral("Remove from Sidebar"));
+        connect(remove, &QAction::triggered, this, [this, url]() {
+            Network::removePlace(url);
+            rebuildRemote();
+        });
+        break;
+    }
+    case Kind::Share: {
+        addOpenInNewTab();
+        const Network::Share share{item->text(0), path, item->data(0, IdRole).toString()};
+        QAction* disconnectAction =
+            menu.addAction(Icons::icon(Icons::Name::Eject), QStringLiteral("Disconnect"));
+        connect(disconnectAction, &QAction::triggered, this, [this, share]() {
+            QPointer<Sidebar> self(this);
+            Network::disconnect(share, this, [self](const QString&, const QString& error) {
+                if (self == nullptr) {
+                    return;
+                }
+                self->rebuildRemote();
+                if (!error.isEmpty()) {
+                    QMessageBox::warning(self, QStringLiteral("Unable to Disconnect"), error);
+                }
+            });
+        });
+        break;
+    }
+    case Kind::RecentFiles:
+    case Kind::RecentLocations:
         return;
+    case Kind::Path:
+        if (item->data(0, BookmarkRole).toBool()) {
+            addOpenInNewTab();
+            menu.addSeparator();
+            QAction* renameAction = menu.addAction(QStringLiteral("Rename Bookmark"));
+            connect(
+                renameAction, &QAction::triggered, this, [this, item]() { renameBookmark(item); });
+            QAction* removeAction = menu.addAction(QStringLiteral("Remove Bookmark"));
+            connect(
+                removeAction, &QAction::triggered, this, [this, item]() { removeBookmark(item); });
+            break;
+        }
+        if (Trash::isTrashFolder(path)) {
+            QAction* empty =
+                menu.addAction(Icons::icon(Icons::Name::Delete), QStringLiteral("Empty Trash"));
+            empty->setEnabled(!Trash::isEmpty());
+            connect(
+                empty, &QAction::triggered, this, [this]() { FileDialogs::emptyTrash(window()); });
+            menu.addSeparator();
+        }
+        addOpenInNewTab();
+        QAction* bookmarkAction =
+            menu.addAction(Icons::icon(Icons::Name::Bookmark), QStringLiteral("Add to Bookmarks"));
+        bookmarkAction->setEnabled(!bookmarkPaths().contains(QDir::cleanPath(path)));
+        connect(bookmarkAction, &QAction::triggered, this, [this, path]() { addBookmark(path); });
+        break;
     }
 
-    QAction* bookmarkAction =
-        menu.addAction(Icons::icon(Icons::Name::Bookmark), QStringLiteral("Add to Bookmarks"));
-    bookmarkAction->setEnabled(!bookmarkPaths().contains(QDir::cleanPath(path)));
-
-    QAction* chosenAction = menu.exec(viewport()->mapToGlobal(position));
-
-    if (chosenAction == bookmarkAction) {
-        addBookmark(path);
+    if (!menu.isEmpty()) {
+        menu.exec(viewport()->mapToGlobal(position));
     }
 }
 
 void Sidebar::activateItem(QTreeWidgetItem* item, int column) {
     Q_UNUSED(column)
 
-    if (item == nullptr) {
+    if (item == nullptr || item->parent() == nullptr) {
         return;
     }
 
     const QString path = item->data(0, PathRole).toString();
-    if (path.isEmpty()) {
+    switch (static_cast<Kind>(item->data(0, KindRole).toInt())) {
+    case Kind::Network:
+        connectToServer();
+        return;
+    case Kind::RemotePlace:
+        connectAndOpen(item->data(0, IdRole).toString(), {}, {});
+        return;
+    case Kind::RecentFiles:
+        emit recentRequested(true);
+        return;
+    case Kind::RecentLocations:
+        emit recentRequested(false);
+        return;
+    case Kind::Device: {
+        Device device;
+        if (deviceFor(item, device)) {
+            openDevice(device);
+        }
         return;
     }
-
-    if (QFileInfo(path).isDir()) {
-        emit locationActivated(path);
+    case Kind::Share:
+    case Kind::Path:
+        if (!path.isEmpty() && QFileInfo(path).isDir()) {
+            emit locationActivated(path);
+        }
+        return;
     }
+}
+
+void Sidebar::mouseReleaseEvent(QMouseEvent* event) {
+    // The eject button at the right end of removable drives.
+    QTreeWidgetItem* item = itemAt(event->position().toPoint());
+    if (event->button() == Qt::LeftButton && item != nullptr && item->data(0, EjectRole).toBool() &&
+        event->position().x() > viewport()->width() - EjectWidth) {
+        Device device;
+        if (deviceFor(item, device)) {
+            ejectDevice(device);
+        }
+        event->accept();
+        return;
+    }
+    QTreeWidget::mouseReleaseEvent(event);
 }
 
 QStringList Sidebar::localDirectoriesFrom(const QDropEvent* event) {
@@ -612,7 +872,8 @@ void Sidebar::setCurrentLocation(const QString& path) {
     const QString cleanPath = QDir::cleanPath(path);
     QTreeWidgetItem* match = nullptr;
 
-    for (QTreeWidgetItem* section : {m_locationsSection, m_bookmarksSection, m_devicesSection}) {
+    for (QTreeWidgetItem* section :
+         {m_locationsSection, m_bookmarksSection, m_remoteSection, m_devicesSection}) {
         for (int index = 0; index < section->childCount() && match == nullptr; ++index) {
             QTreeWidgetItem* item = section->child(index);
             if (item->data(0, PathRole).toString() == cleanPath) {

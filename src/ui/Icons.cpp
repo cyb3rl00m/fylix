@@ -263,6 +263,61 @@ void drawGlyph(QPainter& p, Name name) {
         line(8, 13.5, 15.5, 13.5);
         poly({{12.5, 10.5}, {15.5, 13.5}, {12.5, 16.5}});
         break;
+    case Name::Search:
+        circle(10.5, 10.5, 6.5);
+        line(15.3, 15.3, 20.5, 20.5);
+        break;
+    case Name::Split:
+        roundRect(3, 4.5, 18, 15, 2.5);
+        line(12, 4.5, 12, 19.5);
+        break;
+    case Name::Menu:
+        line(4, 6.5, 20, 6.5);
+        line(4, 12, 20, 12);
+        line(4, 17.5, 20, 17.5);
+        break;
+    case Name::Network:
+        roundRect(8.5, 3, 7, 5.5, 1.5);
+        roundRect(2.5, 15.5, 7, 5.5, 1.5);
+        roundRect(14.5, 15.5, 7, 5.5, 1.5);
+        line(12, 8.5, 12, 12);
+        poly({{6, 15.5}, {6, 12}, {18, 12}, {18, 15.5}});
+        break;
+    case Name::Recent:
+        circle(12, 12, 8.5);
+        poly({{12, 7}, {12, 12}, {15.5, 14}});
+        break;
+    case Name::Phone:
+        roundRect(6.5, 2.5, 11, 19, 2.5);
+        line(10.5, 18.5, 13.5, 18.5);
+        break;
+    case Name::Filter:
+        poly({{3.5, 5}, {20.5, 5}, {14, 12.5}, {14, 19}, {10, 20.5}, {10, 12.5}}, true);
+        break;
+    case Name::Undo:
+        poly({{8, 5}, {4, 9}, {8, 13}});
+        path.moveTo(4, 9);
+        path.lineTo(14.5, 9);
+        path.cubicTo(18.5, 9, 20.5, 11.5, 20.5, 14.5);
+        path.cubicTo(20.5, 17.5, 18.5, 19.5, 14.5, 19.5);
+        path.lineTo(9, 19.5);
+        break;
+    case Name::Redo:
+        poly({{16, 5}, {20, 9}, {16, 13}});
+        path.moveTo(20, 9);
+        path.lineTo(9.5, 9);
+        path.cubicTo(5.5, 9, 3.5, 11.5, 3.5, 14.5);
+        path.cubicTo(3.5, 17.5, 5.5, 19.5, 9.5, 19.5);
+        path.lineTo(15, 19.5);
+        break;
+    case Name::Eject:
+        poly({{12, 4.5}, {19.5, 13.5}, {4.5, 13.5}}, true);
+        line(4.5, 18.5, 19.5, 18.5);
+        break;
+    case Name::Window:
+        roundRect(3, 4.5, 18, 15, 2.5);
+        line(3, 9, 21, 9);
+        break;
     case Name::SelectAll:
         roundRect(4, 4, 16, 16, 3);
         poly({{8, 12}, {11, 15}, {16, 9}});

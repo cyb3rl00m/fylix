@@ -3,6 +3,8 @@
 #include "filesystem/DirectoryModel.h"
 #include "filesystem/Jobs.h"
 #include "filesystem/PathUtils.h"
+#include "filesystem/Trash.h"
+#include "filesystem/UndoManager.h"
 #include "platform/WindowEffects.h"
 #include "themes/ThemeManager.h"
 #include "ui/BrowserTab.h"
@@ -17,12 +19,15 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDesktopServices>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
@@ -34,6 +39,8 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QToolButton>
+#include <QTreeWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace {
@@ -85,6 +92,10 @@ MainWindow::MainWindow(const QStringList& initialPaths, QWidget* parent) : QMain
         m_hiddenFilesAction->setChecked(
             settings.value(QStringLiteral("view/showHidden"), false).toBool());
     }
+
+    m_placesAction->setChecked(settings.value(QStringLiteral("window/showPlaces"), true).toBool());
+    m_statusBarAction->setChecked(
+        settings.value(QStringLiteral("window/showStatusBar"), true).toBool());
 
     if (initialPaths.isEmpty()) {
         const QString lastPath =
@@ -150,8 +161,89 @@ bool MainWindow::blurEnabled() const noexcept {
     return m_blur;
 }
 
+BrowserTab* MainWindow::activePaneOf(QWidget* page) const {
+    if (page == nullptr) {
+        return nullptr;
+    }
+    if (auto* active = qobject_cast<BrowserTab*>(page->property("activePane").value<QObject*>())) {
+        return active;
+    }
+    return page->findChild<BrowserTab*>(QString(), Qt::FindDirectChildrenOnly);
+}
+
+QWidget* MainWindow::pageOf(const BrowserTab* pane) const {
+    return pane != nullptr ? pane->parentWidget() : nullptr;
+}
+
 BrowserTab* MainWindow::currentBrowserTab() const {
-    return qobject_cast<BrowserTab*>(m_tabs->currentWidget());
+    return activePaneOf(m_tabs->currentWidget());
+}
+
+BrowserTab* MainWindow::browserTabAt(int index) const {
+    return activePaneOf(m_tabs->widget(index));
+}
+
+QList<BrowserTab*> MainWindow::currentPanes() const {
+    QWidget* page = m_tabs->currentWidget();
+    return page != nullptr ? page->findChildren<BrowserTab*>(QString(), Qt::FindDirectChildrenOnly)
+                           : QList<BrowserTab*>();
+}
+
+bool MainWindow::isSplit() const {
+    return currentPanes().size() > 1;
+}
+
+QMenu* MainWindow::mainMenu() const noexcept {
+    return m_mainMenu;
+}
+
+void MainWindow::setActivePane(BrowserTab* pane) {
+    QWidget* page = pageOf(pane);
+    if (page == nullptr) {
+        return;
+    }
+    page->setProperty("activePane", QVariant::fromValue<QObject*>(pane));
+    const QList<BrowserTab*> panes =
+        page->findChildren<BrowserTab*>(QString(), Qt::FindDirectChildrenOnly);
+    for (BrowserTab* candidate : panes) {
+        candidate->setActiveIndicator(panes.size() > 1 && candidate == pane);
+    }
+    const int index = m_tabs->indexOf(page);
+    if (index >= 0) {
+        m_tabs->setTabText(index, pane->tabTitle());
+        m_tabs->setTabToolTip(index, pane->currentPath());
+    }
+    if (page == m_tabs->currentWidget()) {
+        updateCurrentLocation(pane->currentPath());
+        updateNavigationActions();
+        updateWindowTitle();
+    }
+}
+
+void MainWindow::toggleSplit() {
+    QWidget* page = m_tabs->currentWidget();
+    BrowserTab* active = currentBrowserTab();
+    if (page == nullptr || active == nullptr) {
+        return;
+    }
+    const QList<BrowserTab*> panes = currentPanes();
+    if (panes.size() == 1) {
+        BrowserTab* pane = createPane(page, active->currentPath());
+        auto* splitter = static_cast<QSplitter*>(page);
+        splitter->setSizes({splitter->width() / 2, splitter->width() / 2});
+        setActivePane(pane);
+        pane->browser()->activeView()->setFocus();
+    } else {
+        // Close the other pane and keep working where you are.
+        for (BrowserTab* pane : panes) {
+            if (pane != active) {
+                pane->deleteLater();
+                pane->setParent(nullptr);
+            }
+        }
+        setActivePane(active);
+    }
+    updateNavigationActions();
 }
 
 // --- construction ------------------------------------------------------------
@@ -245,6 +337,83 @@ void MainWindow::setupActions() {
                                      QStringLiteral("Show hidden files (Ctrl+H)"));
     m_hiddenFilesAction->setCheckable(true);
     m_hiddenFilesAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_H));
+
+    m_splitAction = makeAction(Icons::Name::Split,
+                               QStringLiteral("Split"),
+                               QStringLiteral("splitAction"),
+                               QStringLiteral("Split the view in two panes (F3)"));
+    m_splitAction->setShortcut(QKeySequence(Qt::Key_F3));
+
+    m_searchAction = makeAction(Icons::Name::Search,
+                                QStringLiteral("Search…"),
+                                QStringLiteral("searchAction"),
+                                QStringLiteral("Search for files and folders (Ctrl+F)"));
+    m_searchAction->setShortcut(QKeySequence::Find);
+
+    m_newWindowAction = makeAction(Icons::Name::Window,
+                                   QStringLiteral("New Window"),
+                                   QStringLiteral("newWindowAction"),
+                                   QStringLiteral("New window (Ctrl+N)"));
+    m_newWindowAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_N));
+
+    m_undoAction = makeAction(
+        Icons::Name::Undo, QStringLiteral("Undo"), QStringLiteral("undoAction"), QString());
+    m_undoAction->setShortcut(QKeySequence::Undo);
+    m_redoAction = makeAction(
+        Icons::Name::Redo, QStringLiteral("Redo"), QStringLiteral("redoAction"), QString());
+    m_redoAction->setShortcuts(
+        {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), QKeySequence::Redo});
+
+    m_filterAction = makeAction(Icons::Name::Filter,
+                                QStringLiteral("Filter…"),
+                                QStringLiteral("filterAction"),
+                                QStringLiteral("Show only names containing some text (Ctrl+I)"));
+    m_filterAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_I));
+
+    m_selectionModeAction =
+        makeAction(Icons::Name::SelectAll,
+                   QStringLiteral("Select Files and Folders"),
+                   QStringLiteral("selectionModeAction"),
+                   QStringLiteral("Clicking selects items instead of opening them"));
+    m_selectionModeAction->setCheckable(true);
+
+    m_placesAction = makeAction(Icons::Name::Bookmark,
+                                QStringLiteral("Places"),
+                                QStringLiteral("placesAction"),
+                                QStringLiteral("Show the sidebar (F9)"));
+    m_placesAction->setCheckable(true);
+    m_placesAction->setChecked(true);
+    m_placesAction->setShortcut(QKeySequence(Qt::Key_F9));
+
+    m_statusBarAction = makeAction(Icons::Name::Info,
+                                   QStringLiteral("Status Bar"),
+                                   QStringLiteral("statusBarAction"),
+                                   QString());
+    m_statusBarAction->setCheckable(true);
+    m_statusBarAction->setChecked(true);
+
+    m_zoomInAction = makeAction(
+        Icons::Name::Grid, QStringLiteral("Zoom In"), QStringLiteral("zoomInAction"), QString());
+    m_zoomInAction->setShortcuts({QKeySequence::ZoomIn, QKeySequence(Qt::CTRL | Qt::Key_Equal)});
+    m_zoomOutAction = makeAction(Icons::Name::Compact,
+                                 QStringLiteral("Zoom Out"),
+                                 QStringLiteral("zoomOutAction"),
+                                 QString());
+    m_zoomOutAction->setShortcut(QKeySequence::ZoomOut);
+    m_zoomResetAction = makeAction(Icons::Name::List,
+                                   QStringLiteral("Reset Zoom"),
+                                   QStringLiteral("zoomResetAction"),
+                                   QString());
+    m_zoomResetAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
+
+    m_homeAction = makeAction(
+        Icons::Name::Home, QStringLiteral("Home"), QStringLiteral("homeAction"), QString());
+    m_homeAction->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Home));
+
+    m_quitAction = makeAction(
+        Icons::Name::Close, QStringLiteral("Quit"), QStringLiteral("quitAction"), QString());
+    m_quitAction->setShortcut(QKeySequence::Quit);
+    m_quitAction->setShortcutContext(Qt::ApplicationShortcut);
 }
 
 QToolButton* MainWindow::makeButton(QAction* action, QWidget* parent) {
@@ -325,9 +494,6 @@ void MainWindow::setupInterface() {
     headerLayout->addWidget(m_pathBar, 1);
     headerLayout->addSpacing(8);
 
-    headerLayout->addWidget(makeButton(m_newFolderAction, m_headerBar));
-    headerLayout->addSpacing(6);
-
     auto* segmented = new QWidget(m_headerBar);
     segmented->setObjectName(QStringLiteral("segmented"));
     segmented->setAttribute(Qt::WA_StyledBackground, true);
@@ -340,8 +506,31 @@ void MainWindow::setupInterface() {
         segmentedLayout->addWidget(button);
     }
     headerLayout->addWidget(segmented);
-    headerLayout->addSpacing(4);
-    headerLayout->addWidget(makeButton(m_hiddenFilesAction, m_headerBar));
+    headerLayout->addSpacing(6);
+
+    // Split, Search and the main menu, as in Dolphin.
+    m_splitButton = makeButton(m_splitAction, m_headerBar);
+    m_splitButton->setObjectName(QStringLiteral("splitButton"));
+    m_splitButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_splitButton->setFixedSize(QSize(74, 34));
+    headerLayout->addWidget(m_splitButton);
+    headerLayout->addWidget(makeButton(m_searchAction, m_headerBar));
+
+    m_mainMenu = new QMenu(this);
+    m_mainMenu->setObjectName(QStringLiteral("mainMenu"));
+    ThemeManager::prepareMenu(m_mainMenu);
+    connect(m_mainMenu, &QMenu::aboutToShow, this, &MainWindow::populateMainMenu);
+    auto* menuButton = new QToolButton(m_headerBar);
+    menuButton->setObjectName(QStringLiteral("menuButton"));
+    menuButton->setIcon(Icons::icon(Icons::Name::Menu));
+    menuButton->setIconSize(QSize(18, 18));
+    menuButton->setFixedSize(34, 34);
+    menuButton->setAutoRaise(true);
+    menuButton->setFocusPolicy(Qt::NoFocus);
+    menuButton->setToolTip(QStringLiteral("Menu"));
+    menuButton->setPopupMode(QToolButton::InstantPopup);
+    menuButton->setMenu(m_mainMenu);
+    headerLayout->addWidget(menuButton);
 
     contentLayout->addWidget(m_headerBar);
 
@@ -358,6 +547,7 @@ void MainWindow::setupInterface() {
     contentLayout->addWidget(m_tabs, 1);
 
     auto* statusBar = new QWidget(m_contentPanel);
+    m_statusBar = statusBar;
     statusBar->setObjectName(QStringLiteral("statusBar"));
     statusBar->setAttribute(Qt::WA_StyledBackground, true);
     statusBar->setFixedHeight(28);
@@ -437,7 +627,11 @@ void MainWindow::setupConnections() {
 
     connect(m_backAction, &QAction::triggered, this, [this]() {
         if (BrowserTab* tab = currentBrowserTab()) {
-            tab->goBack();
+            if (tab->browser()->isShowingList()) {
+                tab->browser()->closeList(); // back from results to the folder
+            } else {
+                tab->goBack();
+            }
         }
     });
     connect(m_forwardAction, &QAction::triggered, this, [this]() {
@@ -470,6 +664,88 @@ void MainWindow::setupConnections() {
     connect(m_sidebar, &Sidebar::locationActivated, this, [this](const QString& path) {
         if (BrowserTab* tab = currentBrowserTab()) {
             tab->navigateTo(path);
+        }
+    });
+    connect(m_sidebar, &Sidebar::openInNewTabRequested, this, [this](const QString& path) {
+        createTab(path);
+    });
+    connect(m_sidebar, &Sidebar::recentRequested, this, [this](bool files) {
+        if (BrowserTab* tab = currentBrowserTab()) {
+            files ? tab->browser()->showRecentFiles() : tab->browser()->showRecentLocations();
+        }
+    });
+
+    connect(m_splitAction, &QAction::triggered, this, &MainWindow::toggleSplit);
+    connect(m_searchAction, &QAction::triggered, this, [this]() {
+        if (BrowserTab* tab = currentBrowserTab()) {
+            tab->browser()->openSearch();
+        }
+    });
+    connect(m_newWindowAction, &QAction::triggered, this, [this]() {
+        const BrowserTab* tab = currentBrowserTab();
+        auto* window = new MainWindow({tab != nullptr ? tab->currentPath() : QDir::homePath()});
+        window->setAttribute(Qt::WA_DeleteOnClose);
+        window->move(pos() + QPoint(32, 32));
+        window->show();
+    });
+    connect(m_undoAction, &QAction::triggered, this, [this]() { runUndo(false); });
+    connect(m_redoAction, &QAction::triggered, this, [this]() { runUndo(true); });
+    const auto updateUndo = [this]() {
+        const UndoManager& undo = UndoManager::instance();
+        m_undoAction->setEnabled(undo.canUndo());
+        m_undoAction->setText(undo.undoText());
+        m_redoAction->setEnabled(undo.canRedo());
+        m_redoAction->setText(undo.redoText());
+    };
+    connect(&UndoManager::instance(), &UndoManager::changed, this, updateUndo);
+    updateUndo();
+    connect(m_filterAction, &QAction::triggered, this, [this]() {
+        if (BrowserTab* tab = currentBrowserTab()) {
+            tab->browser()->showFilterBar();
+        }
+    });
+    connect(m_selectionModeAction, &QAction::toggled, this, [this](bool enabled) {
+        for (BrowserTab* tab : m_tabs->findChildren<BrowserTab*>()) {
+            tab->browser()->setSelectionModeEnabled(enabled);
+        }
+    });
+    connect(m_placesAction, &QAction::toggled, this, [this](bool visible) {
+        m_sidebarPanel->setVisible(visible);
+        QSettings().setValue(QStringLiteral("window/showPlaces"), visible);
+        update();
+    });
+    connect(m_statusBarAction, &QAction::toggled, this, [this](bool visible) {
+        m_statusBar->setVisible(visible);
+        QSettings().setValue(QStringLiteral("window/showStatusBar"), visible);
+    });
+    connect(m_zoomInAction, &QAction::triggered, this, [this]() {
+        if (BrowserTab* tab = currentBrowserTab()) {
+            setZoom(tab->browser()->zoomLevel() + 1);
+        }
+    });
+    connect(m_zoomOutAction, &QAction::triggered, this, [this]() {
+        if (BrowserTab* tab = currentBrowserTab()) {
+            setZoom(tab->browser()->zoomLevel() - 1);
+        }
+    });
+    connect(m_zoomResetAction, &QAction::triggered, this, [this]() { setZoom(1); });
+    connect(m_homeAction, &QAction::triggered, this, [this]() {
+        if (BrowserTab* tab = currentBrowserTab()) {
+            tab->navigateTo(QDir::homePath());
+        }
+    });
+    connect(m_quitAction, &QAction::triggered, qApp, &QApplication::closeAllWindows);
+
+    // The pane that last had keyboard focus is the active one.
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* now) {
+        for (QWidget* widget = now; widget != nullptr && widget != this;
+             widget = widget->parentWidget()) {
+            if (auto* pane = qobject_cast<BrowserTab*>(widget)) {
+                if (pane->window() == this && pane != activePaneOf(pageOf(pane))) {
+                    setActivePane(pane);
+                }
+                return;
+            }
         }
     });
 
@@ -537,14 +813,65 @@ void MainWindow::setupShortcuts() {
 // --- tabs --------------------------------------------------------------------
 
 BrowserTab* MainWindow::createTab(const QString& path) {
+    // Each tab is a splitter holding one pane, or two when split (F3).
+    auto* page = new QSplitter(Qt::Horizontal, m_tabs);
+    page->setObjectName(QStringLiteral("tabPage"));
+    page->setChildrenCollapsible(false);
+    page->setHandleWidth(1);
+    BrowserTab* tab = createPane(page, path);
+
+    const int index = m_tabs->addTab(page, tab->tabTitle());
+    m_tabs->setTabToolTip(index, tab->currentPath());
+
+    auto* closeButton = new QToolButton(m_tabs->tabBar());
+    closeButton->setObjectName(QStringLiteral("tabClose"));
+    closeButton->setIcon(Icons::icon(Icons::Name::Close));
+    closeButton->setIconSize(QSize(12, 12));
+    closeButton->setFixedSize(20, 20);
+    closeButton->setAutoRaise(true);
+    closeButton->setFocusPolicy(Qt::NoFocus);
+    closeButton->setToolTip(QStringLiteral("Close tab (Ctrl+W)"));
+    connect(closeButton, &QToolButton::clicked, this, [this, page]() {
+        closeTab(m_tabs->indexOf(page));
+    });
+    m_tabs->tabBar()->setTabButton(index, QTabBar::RightSide, closeButton);
+
+    m_tabs->setCurrentIndex(index);
+    setActivePane(tab);
+
+    // currentChanged is not emitted for the very first tab.
+    updateCurrentLocation(tab->currentPath());
+    updateNavigationActions();
+    updateWindowTitle();
+    return tab;
+}
+
+BrowserTab* MainWindow::createPane(QWidget* page, const QString& path) {
     QSettings settings;
 
     const QString targetPath = path.isEmpty() ? QDir::homePath() : path;
-    auto* tab = new BrowserTab(targetPath, m_tabs);
+    auto* tab = new BrowserTab(targetPath, page);
     FileBrowser* browser = tab->browser();
 
     browser->model()->setShowHidden(m_hiddenFilesAction->isChecked());
     browser->setViewMode(viewModeFromInt(settings.value(QStringLiteral("view/mode"), 0).toInt()));
+    browser->setSelectionModeEnabled(m_selectionModeAction->isChecked());
+    browser->setViewActions({m_viewIconsAction, m_viewDetailsAction, m_viewCompactAction},
+                            m_hiddenFilesAction);
+    // In a split tab the other pane is the target of "Copy/Move to Other Pane".
+    browser->setOtherPaneProvider([this, tab]() {
+        QWidget* owner = pageOf(tab);
+        if (owner == nullptr) {
+            return QString();
+        }
+        for (BrowserTab* pane :
+             owner->findChildren<BrowserTab*>(QString(), Qt::FindDirectChildrenOnly)) {
+            if (pane != tab) {
+                return pane->currentPath();
+            }
+        }
+        return QString();
+    });
 
     connect(tab, &BrowserTab::locationChanged, this, [this, tab](const QString& newPath) {
         if (tab == currentBrowserTab()) {
@@ -553,8 +880,9 @@ BrowserTab* MainWindow::createTab(const QString& path) {
     });
 
     connect(tab, &BrowserTab::tabTitleChanged, this, [this, tab](const QString& title) {
-        const int tabIndex = m_tabs->indexOf(tab);
-        if (tabIndex >= 0) {
+        QWidget* owner = pageOf(tab);
+        const int tabIndex = m_tabs->indexOf(owner);
+        if (tabIndex >= 0 && activePaneOf(owner) == tab) {
             m_tabs->setTabText(tabIndex, title);
             m_tabs->setTabToolTip(tabIndex, tab->currentPath());
         }
@@ -578,36 +906,17 @@ BrowserTab* MainWindow::createTab(const QString& path) {
             updateStatus();
         }
     });
-    browser->setViewActions({m_viewIconsAction, m_viewDetailsAction, m_viewCompactAction},
-                            m_hiddenFilesAction);
+    connect(browser, &FileBrowser::listChanged, this, [this, tab]() {
+        if (tab == currentBrowserTab()) {
+            updateNavigationActions();
+            updateStatus();
+        }
+    });
     connect(browser, &FileBrowser::openInNewTabRequested, this, [this](const QString& folder) {
         const int previous = m_tabs->currentIndex();
         createTab(folder);
         m_tabs->setCurrentIndex(previous); // open in the background, like a browser
     });
-
-    const int index = m_tabs->addTab(tab, tab->tabTitle());
-    m_tabs->setTabToolTip(index, tab->currentPath());
-
-    auto* closeButton = new QToolButton(m_tabs->tabBar());
-    closeButton->setObjectName(QStringLiteral("tabClose"));
-    closeButton->setIcon(Icons::icon(Icons::Name::Close));
-    closeButton->setIconSize(QSize(12, 12));
-    closeButton->setFixedSize(20, 20);
-    closeButton->setAutoRaise(true);
-    closeButton->setFocusPolicy(Qt::NoFocus);
-    closeButton->setToolTip(QStringLiteral("Close tab (Ctrl+W)"));
-    connect(closeButton, &QToolButton::clicked, this, [this, tab]() {
-        closeTab(m_tabs->indexOf(tab));
-    });
-    m_tabs->tabBar()->setTabButton(index, QTabBar::RightSide, closeButton);
-
-    m_tabs->setCurrentIndex(index);
-
-    // currentChanged is not emitted for the very first tab.
-    updateCurrentLocation(tab->currentPath());
-    updateNavigationActions();
-    updateWindowTitle();
     return tab;
 }
 
@@ -728,7 +1037,13 @@ void MainWindow::updateNavigationActions() {
         return;
     }
 
-    m_backAction->setEnabled(tab->canGoBack());
+    m_backAction->setEnabled(tab->canGoBack() || tab->browser()->isShowingList());
+    const bool split = isSplit();
+    m_splitAction->setText(split ? QStringLiteral("Close Split View")
+                                 : QStringLiteral("Split View"));
+    m_splitAction->setIconText(split ? QStringLiteral("Close") : QStringLiteral("Split"));
+    m_splitAction->setToolTip(split ? QStringLiteral("Close the other pane (F3)")
+                                    : QStringLiteral("Split the view in two panes (F3)"));
     m_forwardAction->setEnabled(tab->canGoForward());
     m_upAction->setEnabled(tab->currentPath() != QDir::rootPath());
 
@@ -760,10 +1075,8 @@ void MainWindow::setViewModeForCurrentTab(int mode) {
 }
 
 void MainWindow::setShowHiddenForAllTabs(bool enabled) {
-    for (int index = 0; index < m_tabs->count(); ++index) {
-        if (auto* tab = qobject_cast<BrowserTab*>(m_tabs->widget(index))) {
-            tab->browser()->model()->setShowHidden(enabled);
-        }
+    for (BrowserTab* tab : m_tabs->findChildren<BrowserTab*>()) {
+        tab->browser()->model()->setShowHidden(enabled);
     }
 
     QSettings settings;
@@ -859,6 +1172,231 @@ void MainWindow::applyBlur() {
     WindowEffects::setBlurBehind(this, m_blur && m_opacity < 100);
 }
 
+// --- main menu ---------------------------------------------------------------
+
+namespace {
+// Shows a shortcut in a menu that another, scoped action already handles.
+QAction* displayOnly(QAction* action, const QKeySequence& shortcut) {
+    action->setShortcut(shortcut);
+    action->setShortcutContext(Qt::WidgetShortcut);
+    return action;
+}
+} // namespace
+
+void MainWindow::populateMainMenu() {
+    m_mainMenu->clear();
+    BrowserTab* tab = currentBrowserTab();
+    if (tab == nullptr) {
+        return;
+    }
+    FileBrowser* browser = tab->browser();
+    const QStringList selected = browser->selectedPaths();
+    const auto submenu = [this](QMenu* parent, Icons::Name icon, const QString& title) {
+        QMenu* menu = parent->addMenu(Icons::icon(icon), title);
+        ThemeManager::prepareMenu(menu);
+        return menu;
+    };
+
+    QMenu* create = submenu(m_mainMenu, Icons::Name::NewFile, QStringLiteral("Create New"));
+    browser->populateCreateMenu(create);
+    create->setEnabled(QFileInfo(tab->currentPath()).isWritable() && !browser->isShowingList());
+    m_mainMenu->addAction(m_selectionModeAction);
+
+    const QString actionsTitle =
+        selected.size() == 1
+            ? QStringLiteral("Actions for \"%1\"")
+                  .arg(m_mainMenu->fontMetrics().elidedText(
+                      QFileInfo(selected.constFirst()).fileName(), Qt::ElideMiddle, 220))
+            : QStringLiteral("Actions for %1 Items").arg(selected.size());
+    QMenu* actions = submenu(m_mainMenu,
+                             Icons::Name::Apps,
+                             selected.isEmpty() ? QStringLiteral("Actions") : actionsTitle);
+    if (!selected.isEmpty()) {
+        browser->populateContextMenu(actions, true);
+    }
+    actions->setEnabled(!selected.isEmpty());
+
+    m_mainMenu->addSeparator();
+    m_mainMenu->addAction(m_undoAction);
+    m_mainMenu->addAction(m_redoAction);
+    m_mainMenu->addAction(m_filterAction);
+    m_mainMenu->addAction(m_searchAction);
+    m_mainMenu->addSeparator();
+    m_mainMenu->addAction(m_newWindowAction);
+    m_mainMenu->addAction(m_newTabAction);
+    QAction* terminal =
+        m_mainMenu->addAction(Icons::icon(Icons::Name::Terminal), QStringLiteral("Open Terminal"));
+    displayOnly(terminal, QKeySequence(Qt::SHIFT | Qt::Key_F4));
+    connect(terminal, &QAction::triggered, browser, &FileBrowser::openTerminal);
+    m_mainMenu->addAction(m_splitAction);
+    m_mainMenu->addSeparator();
+
+    QMenu* panels = submenu(m_mainMenu, Icons::Name::Split, QStringLiteral("Show Panels"));
+    panels->addAction(m_placesAction);
+    panels->addAction(m_statusBarAction);
+
+    QMenu* view = submenu(m_mainMenu, Icons::Name::Grid, QStringLiteral("View"));
+    view->addActions({m_viewIconsAction, m_viewDetailsAction, m_viewCompactAction});
+    view->addSeparator();
+    QMenu* sort = submenu(view, Icons::Name::List, QStringLiteral("Sort By"));
+    const int column = browser->sortColumn();
+    const Qt::SortOrder order = browser->sortOrder();
+    const QStringList columns = {QStringLiteral("Name"),
+                                 QStringLiteral("Size"),
+                                 QStringLiteral("Type"),
+                                 QStringLiteral("Modified")};
+    for (int index = 0; index < columns.size(); ++index) {
+        QAction* action = sort->addAction(columns.at(index));
+        action->setCheckable(true);
+        action->setChecked(column == index);
+        connect(action, &QAction::triggered, this, [this, index, order]() {
+            setSortForAll(index, order);
+        });
+    }
+    sort->addSeparator();
+    QAction* descending = sort->addAction(QStringLiteral("Descending"));
+    descending->setCheckable(true);
+    descending->setChecked(order == Qt::DescendingOrder);
+    connect(descending, &QAction::toggled, this, [this, column](bool on) {
+        setSortForAll(column, on ? Qt::DescendingOrder : Qt::AscendingOrder);
+    });
+    view->addAction(m_hiddenFilesAction);
+    view->addSeparator();
+    view->addActions({m_zoomInAction, m_zoomOutAction, m_zoomResetAction});
+    m_zoomInAction->setEnabled(browser->zoomLevel() < FileBrowser::MaximumZoom);
+    m_zoomOutAction->setEnabled(browser->zoomLevel() > FileBrowser::MinimumZoom);
+
+    QMenu* go = submenu(m_mainMenu, Icons::Name::Forward, QStringLiteral("Go"));
+    go->addActions({m_backAction, m_forwardAction, m_upAction, m_homeAction});
+    go->addSeparator();
+    QAction* recentFiles =
+        go->addAction(Icons::icon(Icons::Name::Recent), QStringLiteral("Recent Files"));
+    connect(recentFiles, &QAction::triggered, browser, &FileBrowser::showRecentFiles);
+    QAction* recentLocations =
+        go->addAction(Icons::icon(Icons::Name::Folder), QStringLiteral("Recent Locations"));
+    connect(recentLocations, &QAction::triggered, browser, &FileBrowser::showRecentLocations);
+    QAction* trash = go->addAction(Icons::icon(Icons::Name::Trash), QStringLiteral("Trash"));
+    connect(trash, &QAction::triggered, tab, [tab]() { tab->navigateTo(Trash::filesPath()); });
+    QAction* server =
+        go->addAction(Icons::icon(Icons::Name::Network), QStringLiteral("Connect to Server…"));
+    connect(server, &QAction::triggered, m_sidebar, &Sidebar::connectToServer);
+    go->addSeparator();
+    go->addAction(m_refreshAction);
+
+    m_mainMenu->addSeparator();
+    QMenu* configure = submenu(m_mainMenu, Icons::Name::Settings, QStringLiteral("Configure"));
+    configure->addAction(m_settingsAction);
+    QAction* shortcuts =
+        configure->addAction(Icons::icon(Icons::Name::Info), QStringLiteral("Keyboard Shortcuts…"));
+    connect(shortcuts, &QAction::triggered, this, &MainWindow::showShortcuts);
+
+    QMenu* help = submenu(m_mainMenu, Icons::Name::Info, QStringLiteral("Help"));
+    QAction* handbook =
+        help->addAction(Icons::icon(Icons::Name::Documents), QStringLiteral("Fylix Handbook"));
+    displayOnly(handbook, QKeySequence(Qt::Key_F1));
+    connect(handbook, &QAction::triggered, this, []() {
+        QDesktopServices::openUrl(
+            QUrl(QStringLiteral("https://github.com/cyb3rl00m/fylix#readme")));
+    });
+    QAction* bug = help->addAction(Icons::icon(Icons::Name::Open), QStringLiteral("Report a Bug…"));
+    connect(bug, &QAction::triggered, this, []() {
+        QDesktopServices::openUrl(
+            QUrl(QStringLiteral("https://github.com/cyb3rl00m/fylix/issues/new")));
+    });
+    help->addSeparator();
+    QAction* about =
+        help->addAction(QIcon(QStringLiteral(":/icons/fylix.svg")), QStringLiteral("About Fylix"));
+    connect(about, &QAction::triggered, this, &MainWindow::showAbout);
+
+    m_mainMenu->addSeparator();
+    m_mainMenu->addAction(m_quitAction);
+}
+
+void MainWindow::runUndo(bool redo) {
+    const QStringList errors =
+        redo ? UndoManager::instance().redo() : UndoManager::instance().undo();
+    if (BrowserTab* tab = currentBrowserTab()) {
+        tab->refresh();
+    }
+    if (!errors.isEmpty()) {
+        QMessageBox::warning(this,
+                             redo ? QStringLiteral("Unable to Redo")
+                                  : QStringLiteral("Unable to Undo"),
+                             errors.mid(0, 12).join(QLatin1Char('\n')));
+    }
+}
+
+void MainWindow::setZoom(int level) {
+    level = qBound(FileBrowser::MinimumZoom, level, FileBrowser::MaximumZoom);
+    for (BrowserTab* tab : m_tabs->findChildren<BrowserTab*>()) {
+        tab->browser()->setZoomLevel(level);
+    }
+    QSettings().setValue(QStringLiteral("view/zoom"), level);
+}
+
+void MainWindow::setSortForAll(int column, Qt::SortOrder order) {
+    for (BrowserTab* tab : m_tabs->findChildren<BrowserTab*>()) {
+        tab->browser()->setSort(column, order);
+    }
+    QSettings settings;
+    settings.setValue(QStringLiteral("view/sortColumn"), column);
+    settings.setValue(QStringLiteral("view/sortOrder"), static_cast<int>(order));
+}
+
+void MainWindow::showAbout() {
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("About Fylix"));
+    box.setIconPixmap(QIcon(QStringLiteral(":/icons/fylix.svg")).pixmap(64, 64));
+    box.setText(
+        QStringLiteral("<h3>Fylix %1</h3><p>A fast, lightweight file manager for Linux.</p>")
+            .arg(QCoreApplication::applicationVersion()));
+    box.setInformativeText(QStringLiteral(
+        "Created by <a href=\"https://github.com/cyb3rl00m\">cyb3rl00m</a>, built with Claude by "
+        "Anthropic.<br>Released under the MIT License.<br><br>"
+        "<a href=\"https://github.com/cyb3rl00m/fylix\">github.com/cyb3rl00m/fylix</a>"));
+    box.setTextFormat(Qt::RichText);
+    box.exec();
+}
+
+void MainWindow::showShortcuts() {
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Keyboard Shortcuts"));
+    dialog.resize(460, 560);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* list = new QTreeWidget(&dialog);
+    list->setObjectName(QStringLiteral("shortcutList"));
+    list->setHeaderLabels({QStringLiteral("Action"), QStringLiteral("Shortcut")});
+    list->setRootIsDecorated(false);
+    list->setColumnWidth(0, 260);
+    QList<QAction*> all = actions();
+    if (BrowserTab* tab = currentBrowserTab()) {
+        all += tab->browser()->actions();
+    }
+    for (QAction* action : std::as_const(all)) {
+        if (action->shortcut().isEmpty() || action->text().isEmpty()) {
+            continue;
+        }
+        QString text = action->text();
+        text.remove(QLatin1Char('&'));
+        new QTreeWidgetItem(list, {text, action->shortcut().toString(QKeySequence::NativeText)});
+    }
+    for (const auto& [text, keys] :
+         {std::pair{QStringLiteral("Close tab"), QStringLiteral("Ctrl+W")},
+          std::pair{QStringLiteral("Type a location"), QStringLiteral("Ctrl+L")},
+          std::pair{QStringLiteral("Select all"), QStringLiteral("Ctrl+A")},
+          std::pair{QStringLiteral("Next / previous tab"),
+                    QStringLiteral("Ctrl+Tab / Ctrl+Shift+Tab")},
+          std::pair{QStringLiteral("Back / Forward"), QStringLiteral("Mouse side buttons")}}) {
+        new QTreeWidgetItem(list, {text, keys});
+    }
+    list->sortItems(0, Qt::AscendingOrder);
+    layout->addWidget(list);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.exec();
+}
+
 SettingsDialog* MainWindow::showSettings() {
     auto* dialog = new SettingsDialog(m_themeName, m_opacity, m_blur, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -887,8 +1425,10 @@ void MainWindow::paintEvent(QPaintEvent* event) {
     QPainter painter(this);
     painter.setCompositionMode(QPainter::CompositionMode_Source);
     painter.fillRect(rect(), base);
-    painter.fillRect(QRect(m_sidebarPanel->mapTo(this, QPoint(0, 0)), m_sidebarPanel->size()),
-                     sidebar);
+    if (m_sidebarPanel->isVisible()) {
+        painter.fillRect(QRect(m_sidebarPanel->mapTo(this, QPoint(0, 0)), m_sidebarPanel->size()),
+                         sidebar);
+    }
 }
 
 void MainWindow::showEvent(QShowEvent* event) {
@@ -898,7 +1438,12 @@ void MainWindow::showEvent(QShowEvent* event) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (!JobManager::instance().activeJobs().isEmpty()) {
+    int openWindows = 0;
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        openWindows += qobject_cast<MainWindow*>(widget) != nullptr && widget->isVisible() ? 1 : 0;
+    }
+    // Jobs keep running while another Fylix window is open.
+    if (openWindows <= 1 && !JobManager::instance().activeJobs().isEmpty()) {
         const QMessageBox::StandardButton answer = QMessageBox::question(
             this,
             QStringLiteral("Operations Still Running"),

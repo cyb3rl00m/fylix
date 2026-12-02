@@ -243,6 +243,12 @@ QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 #statusBar { background: transparent; border-top: 1px solid @border; }
+#searchBar, #infoBar { background: transparent; border-bottom: 1px solid @border; }
+#filterBar { background: transparent; border-top: 1px solid @border; }
+#infoBar QLabel { color: @text; }
+#paneIndicator { background-color: @accent; }
+#tabPage::handle { background-color: @border; }
+#splitButton { padding: 0 8px; }
 #statusBar QLabel { color: @muted; padding: 0 12px; }
 
 QMenu {

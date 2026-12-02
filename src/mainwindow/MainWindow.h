@@ -8,6 +8,7 @@ class QAction;
 class QActionGroup;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QProgressBar;
 class QSplitter;
 class QTabWidget;
@@ -28,7 +29,19 @@ class MainWindow final : public QMainWindow {
     // visited directory (or home) is opened.
     explicit MainWindow(const QStringList& initialPaths = {}, QWidget* parent = nullptr);
 
+    // The active pane of the current tab (tabs can be split in two panes).
     [[nodiscard]] BrowserTab* currentBrowserTab() const;
+    // The active pane of tab index.
+    [[nodiscard]] BrowserTab* browserTabAt(int index) const;
+    // Both panes of the current tab (one when it is not split).
+    [[nodiscard]] QList<BrowserTab*> currentPanes() const;
+    [[nodiscard]] bool isSplit() const;
+    // Splits the current tab, or closes the inactive pane when it is split.
+    void toggleSplit();
+    void setActivePane(BrowserTab* pane);
+    // The hamburger menu (filled when it opens).
+    [[nodiscard]] QMenu* mainMenu() const noexcept;
+    void populateMainMenu();
     [[nodiscard]] QTabWidget* tabWidget() const noexcept;
     [[nodiscard]] Sidebar* sidebar() const noexcept;
     [[nodiscard]] PathBar* pathBar() const noexcept;
@@ -57,6 +70,14 @@ class MainWindow final : public QMainWindow {
     bool eventFilter(QObject* watched, QEvent* event) override;
 
   private:
+    BrowserTab* createPane(QWidget* page, const QString& path);
+    [[nodiscard]] QWidget* pageOf(const BrowserTab* pane) const;
+    [[nodiscard]] BrowserTab* activePaneOf(QWidget* page) const;
+    void showAbout();
+    void showShortcuts();
+    void setZoom(int level);
+    void setSortForAll(int column, Qt::SortOrder order);
+    void runUndo(bool redo);
     void setupInterface();
     void setupActions();
     void setupConnections();
@@ -100,6 +121,23 @@ class MainWindow final : public QMainWindow {
     QAction* m_viewDetailsAction = nullptr;
     QAction* m_viewCompactAction = nullptr;
     QAction* m_hiddenFilesAction = nullptr;
+    QAction* m_splitAction = nullptr;
+    QAction* m_searchAction = nullptr;
+    QAction* m_newWindowAction = nullptr;
+    QAction* m_undoAction = nullptr;
+    QAction* m_redoAction = nullptr;
+    QAction* m_filterAction = nullptr;
+    QAction* m_selectionModeAction = nullptr;
+    QAction* m_placesAction = nullptr;
+    QAction* m_statusBarAction = nullptr;
+    QAction* m_zoomInAction = nullptr;
+    QAction* m_zoomOutAction = nullptr;
+    QAction* m_zoomResetAction = nullptr;
+    QAction* m_homeAction = nullptr;
+    QAction* m_quitAction = nullptr;
+    QMenu* m_mainMenu = nullptr;
+    QToolButton* m_splitButton = nullptr;
+    QWidget* m_statusBar = nullptr;
 
     QString m_themeName;
     int m_opacity = 100;

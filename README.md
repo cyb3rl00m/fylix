@@ -6,13 +6,13 @@
 
 **A fast, lightweight file manager for Linux, with themes, transparency and blur.**
 
-![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-6e9bff)
+![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-6e9bff)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3584e4)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Linux-555555?logo=linux&logoColor=white)
 ![Qt 6](https://img.shields.io/badge/Qt%206-C%2B%2B20-41cd52?logo=qt&logoColor=white)
 [![Made with Claude](https://img.shields.io/badge/made%20with-Claude-d97757)](#credits)
 
-[Install](#install) · [Right-click menu](#right-click-menu) · [Archives](#archives) · [Themes](#themes) · [Transparency and blur](#transparency-and-blur) · [Shortcuts](#keyboard-shortcuts) · [FAQ](#faq) · [Credits](#credits) · [Contributing](CONTRIBUTING.md)
+[Install](#install) · [Split view and search](#split-view-and-search) · [Sidebar](#sidebar-drives-phones-network-and-recent) · [Menus](#right-click-menu) · [Archives](#archives) · [Themes](#themes) · [Transparency and blur](#transparency-and-blur) · [Shortcuts](#keyboard-shortcuts) · [FAQ](#faq) · [Credits](#credits) · [Contributing](CONTRIBUTING.md)
 
 <br>
 
@@ -23,7 +23,7 @@
 <br>
 
 Most file managers are either heavy and full of features you never touch, or light and dated.
-**Fylix is small and quick, and it still looks good.** It opens in about a tenth of a second, uses
+**Fylix is small and quick, and it still looks good.** It opens in well under a tenth of a second, uses
 around 45 MB of memory, and is a single native Qt 6 program: no Electron, no web engine, no
 background services.
 
@@ -33,6 +33,17 @@ wallpaper behind it.
 
 ## Highlights
 
+- **Split view (F3).** Two folders side by side, each with its own history. Drag files across, or
+  right-click and choose *Copy to Other Pane* or *Move to Other Pane*.
+- **Search anywhere (Ctrl+F).** Find files and folders by name in the current folder, your home
+  folder or the whole computer, as you type. Filter by type (documents, images, audio, video,
+  archives, folders), date and size. Results stream in, and searching never freezes the window.
+- **Every drive, phone and network share in the sidebar.** All partitions show up, even unmounted
+  ones (click to mount), with a usage bar and an eject button for USB drives. Phones connected with
+  KDE Connect or over USB appear too. Open Windows/Samba shares, SFTP, FTP and WebDAV servers.
+- **Recent files and locations** in the sidebar, shared with your other apps.
+- **Dolphin's main menu.** Create New (with your templates), Undo and Redo, a name filter, new
+  windows, zoom, sorting, panels and more, all behind one ☰ button.
 - **A complete right-click menu.** Open with your default app or any other, cut, copy, paste,
   duplicate, rename, move to a new folder, compress, extract, open a terminal and see properties,
   with the shortcuts shown next to each entry.
@@ -60,6 +71,45 @@ wallpaper behind it.
 - **Works without a desktop environment.** On bare window managers where Qt finds no icon theme,
   Fylix picks an installed one (Breeze, Papirus or Adwaita) or falls back to its own icons.
 
+## Split view and search
+
+<img src="docs/split-search.png" width="860" alt="Fylix split in two panes; the right pane shows search results for 'notes' with the type, date and size filters open">
+
+- Press **F3** or click **Split** to show a second pane. The pane you clicked last is the active
+  one: the path bar, Back/Forward and the toolbar follow it, and a thin line marks it. Press **F3**
+  again (the button now says **Close**) to close the other pane.
+- Press **Ctrl+F** or click the 🔍 button to search. Choose **In This Folder**, **In Home** or
+  **Everywhere**. Several words must all appear in the name; `*` and `?` work as wildcards
+  (`*.pdf`, `IMG_????.jpg`). The filter button adds type, date and size filters and an option to
+  include hidden files.
+- Results show the name, folder, size and date, and work like files anywhere else: open them, drag
+  them, right-click for **Open Containing Folder**, copy, rename, trash or Properties.
+- Searching **Everywhere** uses `plocate` when it is installed, which is instant. Otherwise Fylix
+  walks the folders itself and skips system folders (`/proc`, `/sys`, btrfs snapshots, ...).
+- **Ctrl+I** opens a filter bar that hides files whose names don't contain what you type.
+
+## Sidebar: drives, phones, network and recent
+
+<img src="docs/screenshot.png" width="860" alt="The Fylix sidebar with Places, Remote, Recent and Devices: root with a usage bar, an unmounted Windows partition, a USB stick with an eject button and a Galaxy phone">
+
+- **Devices** lists every partition that UDisks2 knows about, like Dolphin: your system disk
+  (`root`), other internal drives and USB sticks, mounted or not. Click an unmounted one to mount
+  it (your system may ask for your password). Mounted drives show a usage bar; USB drives have an
+  eject button that unmounts and powers them off safely. Right-click for Unmount or Safely Remove.
+- **Phones:** phones paired with **KDE Connect** appear by name. Click one and Fylix opens its
+  storage (allow *Filesystem expose* in the KDE Connect app on the phone). Phones and cameras
+  connected by USB through gvfs (MTP) show up too.
+- **Remote → Network** opens *Connect to Server*. Type `smb://nas/share`, `\\pc\share`,
+  `sftp://user@host`, `ftp://…` or `davs://…`, or pick a server that announced itself on your
+  network. Connections can stay in the sidebar; passwords are never saved by Fylix. Fylix uses
+  **kio-fuse** on KDE (KDE remembers passwords in KWallet), **gvfs** on GNOME and other desktops,
+  or **sshfs** for SFTP. Mounted shares appear under Remote, with Disconnect in their menu.
+- **Recent → Recent Files** shows the files your apps opened recently (the standard
+  `recently-used.xbel` list that KDE and GNOME apps write). **Recent Locations** shows the folders
+  you visited.
+- **Trash:** right-click it for **Empty Trash**. Inside the Trash a bar offers **Restore** and
+  **Empty Trash**, and restored files go back to where they came from.
+
 ## Right-click menu
 
 <img src="docs/context-menu.png" width="860" alt="The Fylix right-click menu for a text file, with the Open With submenu listing Kate, LibreOffice Writer, Vim and Visual Studio Code">
@@ -70,8 +120,24 @@ Right-click files for **Open with** your default app, **Open With** any other in
 **Extract** and **Properties**. Folders also get **Open in New Tab** and **Open Terminal Here**.
 Hold **Shift** while opening the menu to also see **Delete Permanently**.
 
-Right-click empty space for **Create New** (folder or empty file), **Paste**, **Select All**,
-**View**, **Open Terminal Here**, **Refresh** and the folder's **Properties**.
+Right-click empty space for **Create New** (folder, text file, empty file, anything in your
+Templates folder, or a link), **Paste**, **Select All**, **View**, **Open Terminal Here**,
+**Refresh** and the folder's **Properties**.
+
+### The main menu (☰)
+
+<img src="docs/main-menu.png" width="860" alt="The Fylix main menu with Create New open: Folder, Text File, Empty File, a template, and links">
+
+Like Dolphin's: **Create New**, **Select Files and Folders** (clicks select instead of opening),
+**Actions for** the selected items, **Undo** / **Redo** (Ctrl+Z / Ctrl+Shift+Z), **Filter**,
+**Search**, **New Window**, **New Tab**, **Open Terminal**, **Split View**, **Show Panels** (sidebar
+with F9, status bar), **View** (view mode, sort by name/size/type/date, hidden files, zoom with
+Ctrl + / Ctrl − / Ctrl 0), **Go**, **Configure** (appearance, keyboard shortcuts), **Help** and
+**Quit**.
+
+**Undo** covers renames, moves, copies, new files and folders, duplicates, extracted and compressed
+archives, links, Move to Trash and Restore. Undoing something Fylix created moves it to the Trash,
+so nothing is ever deleted by Undo.
 
 Fylix reads the same app list and file associations as your desktop (the `.desktop` files and
 `mimeapps.list`), so the apps you see are the ones you have installed, and a default you choose in
@@ -145,10 +211,12 @@ makepkg -si
 `qt6-svg`, `kwindowsystem` for KDE blur and `libarchive` for archives. Open **Fylix** from your app
 menu, or run `fylix`.
 
-For the best archive support, also install 7-Zip and unrar (both optional):
+Optional extras: 7-Zip and unrar for the best archive support, kio-fuse for network shares on KDE
+(sshfs for SFTP without it), plocate for instant searches everywhere, and avahi to find servers on
+your network. KDE Plasma usually has udisks2 and kdeconnect already.
 
 ```bash
-sudo pacman -S --needed 7zip unrar
+sudo pacman -S --needed 7zip unrar kio-fuse sshfs plocate avahi
 ```
 
 **Updating:** `cd fylix && git pull && cd packaging/arch && makepkg -si`
@@ -160,9 +228,14 @@ sudo apt install build-essential cmake ninja-build qt6-base-dev libqt6svg6 dpkg-
 git clone https://github.com/cyb3rl00m/fylix.git
 cd fylix
 bash packaging/debian/build.sh
-sudo apt install ./dist/fylix_0.3.0-1_*.deb
-sudo apt install 7zip unrar       # optional: best archive support (unrar is in "multiverse"/"non-free")
+sudo apt install ./dist/fylix_0.4.0-1_*.deb
+sudo apt install 7zip unrar plocate avahi-utils   # optional (unrar is in "multiverse"/"non-free")
 ```
+
+Or download the ready-made `.deb` from the [latest release](https://github.com/cyb3rl00m/fylix/releases/latest)
+(built on Ubuntu 24.04) and install it with `sudo apt install ./fylix_0.4.0-1_amd64.deb`.
+
+GNOME and most other desktops already have gvfs for network shares; on KDE, install `kio-fuse`.
 
 On Ubuntu 25.04+ and Debian 13, also install `libkf6windowsystem-dev` before building to get KDE
 blur. Older releases don't ship it, and Fylix builds without it. Only the blur option is missing then.
@@ -196,6 +269,7 @@ rm -rf ~/.config/Fylix           # optional: remove your settings
 - **Go somewhere by typing:** click empty space in the path bar or press **Ctrl+L**. Then type an
   absolute path, `~/Downloads`, a `file://` link, or a path relative to the folder you're in.
 - **Bookmark a folder:** drag it onto the sidebar. Right-click a bookmark to rename or remove it.
+- **Split** with **F3**, **search** with **Ctrl+F**, **filter** the folder with **Ctrl+I**.
 - **Right-click** anything for the [full menu](#right-click-menu).
 - **Copy and move:** Ctrl+C / Ctrl+X, then Ctrl+V in another folder or tab. Or drag files onto a
   folder or into the view: hold **Ctrl** to copy, **Shift** to move, **Ctrl+Shift** to make a link,
@@ -232,6 +306,15 @@ rm -rf ~/.config/Fylix           # optional: remove your settings
 | Middle-click a folder | Open it in a new tab |
 | Middle-click a tab | Close it |
 | `Ctrl + ,` | Appearance |
+| `F3` | Split view / close the other pane |
+| `Ctrl + F` | Search |
+| `Ctrl + I` | Filter the folder by name |
+| `Ctrl + Z` / `Ctrl + Shift + Z` | Undo / redo |
+| `Ctrl + N` | New window |
+| `Ctrl + +` / `Ctrl + −` / `Ctrl + 0` | Zoom in / out / reset |
+| `F9` | Show or hide the sidebar |
+| `Alt + Home` | Home folder |
+| `Ctrl + Q` | Quit |
 
 ## Configuration
 
@@ -284,18 +367,37 @@ set the `TERMINAL` environment variable, for example `TERMINAL=kitty`.
 </details>
 
 <details>
-<summary><b>Does it have search or a split view?</b></summary>
+<summary><b>A network share won't open.</b></summary>
 
-Not yet. Both are planned.
+Fylix needs a helper to mount it: **kio-fuse** on KDE (`sudo pacman -S kio-fuse`), **gvfs** with
+its SMB backend on other desktops (`gvfs-smb` on Arch, `gvfs-backends` on Ubuntu), or **sshfs**
+for `sftp://`. The error message says which helpers Fylix found. For Windows shares, check the
+share name and try your user name in the dialog.
+</details>
+
+<details>
+<summary><b>My phone shows up but won't open.</b></summary>
+
+For KDE Connect, unlock the phone and allow *Filesystem expose* (sometimes called *Share files*)
+in the KDE Connect app. For USB, set the phone's USB mode to *File transfer*; on KDE this needs
+`kio-extras`, on other desktops `gvfs-mtp`.
+</details>
+
+<details>
+<summary><b>Searching "Everywhere" finds files that were deleted, or misses new ones.</b></summary>
+
+With `plocate` installed, "Everywhere" uses its database, which is refreshed once a day. Fylix
+hides results that no longer exist. Run `sudo updatedb` to refresh it now. "In Home" and "In This
+Folder" always look at the disk directly.
 </details>
 
 <details>
 <summary><b>Why are some drives missing from Devices?</b></summary>
 
-Fylix hides system mounts: Snap images, `/boot`, and the btrfs subvolumes Arch and CachyOS create
-for `/root`, `/srv`, `/var/log` and others. Those are parts of your system disk, not separate drives.
-USB sticks and drives mounted under `/media`, `/run/media` or `/mnt` always show up, and new ones
-appear within a few seconds.
+Fylix lists your system disk once (as `root`) and hides what is only part of it: the btrfs
+subvolumes Arch and CachyOS mount at `/home`, `/var/log` and so on, `/boot`, the EFI and recovery
+partitions, swap and Snap images. Encrypted partitions that are still locked are not listed yet;
+unlock them in your desktop first. New drives appear within a few seconds.
 </details>
 
 ## Development
@@ -320,11 +422,12 @@ while it creates and deletes folders underneath the window, and checks the 20,00
 speed.
 
 ```text
-src/filesystem/   Directory model and path helpers
-src/ui/           File views, path bar, sidebar, delegates, icons, settings dialog
-src/mainwindow/   Window layout, actions and painting
+src/filesystem/   Directory model, file operations and jobs, archives, search, Trash, undo, recent items
+src/ui/           File views, search results, path bar, sidebar, dialogs, delegates, icons
+src/mainwindow/   Window layout, split panes, main menu, actions and painting
 src/themes/       Built-in themes, palette and stylesheet
-src/platform/     Blur through KWindowSystem
+src/platform/     Desktop apps, devices (UDisks2, KDE Connect), network shares, blur
+tests/data/       Test fixtures, including fake UDisks2 / KDE Connect D-Bus services
 packaging/        Arch PKGBUILD, Debian packaging and desktop entry
 scripts/check.sh  Local checks (replaces CI)
 ```
@@ -336,7 +439,7 @@ Fylix is a collaboration between a human developer and AI assistants.
 | | |
 |---|---|
 | **[cyb3rl00m](https://github.com/cyb3rl00m)** — creator & maintainer | Came up with the idea: a file manager that is genuinely fast and light *and* looks great, with real themes and transparency. Decides what Fylix does and how it looks and feels, tests it on his own CachyOS KDE PC, reports what's broken or ugly, and handles releases and the community. |
-| **[Claude](https://claude.ai)** by Anthropic — AI pair programmer | Fixed the prototype's bugs, designed and built the current interface, themes, icons and blur support, the right-click menu, file operations and archive support, and wrote the test suite, following cyb3rl00m's direction and feedback. |
+| **[Claude](https://claude.ai)** by Anthropic — AI pair programmer | Fixed the prototype's bugs, designed and built the current interface, themes, icons and blur support, the right-click and main menus, file operations, archives, split view, search, devices, network shares and undo, and wrote the test suite, following cyb3rl00m's direction and feedback. |
 | **ChatGPT** by OpenAI | Wrote the first prototype. |
 
 Being upfront about how Fylix is made matters to us. If you have questions about the code, open an

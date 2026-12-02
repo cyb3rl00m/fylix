@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(Fylix
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "A modern, lightweight Linux file manager"
     LANGUAGES CXX
 )
@@ -17,7 +17,7 @@ set(CMAKE_AUTORCC ON)
 include(GNUInstallDirs)
 include(CTest)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus)
 
 # Optional: KDE's KWindowSystem lets Fylix request background blur from KWin
 # (Plasma on X11 and Wayland). Without it everything else still works.
@@ -51,6 +51,14 @@ add_library(fylix_core STATIC
     src/filesystem/FileOperations.h
     src/filesystem/Jobs.cpp
     src/filesystem/Jobs.h
+    src/filesystem/RecentItems.cpp
+    src/filesystem/RecentItems.h
+    src/filesystem/Search.cpp
+    src/filesystem/Search.h
+    src/filesystem/Trash.cpp
+    src/filesystem/Trash.h
+    src/filesystem/UndoManager.cpp
+    src/filesystem/UndoManager.h
     src/filesystem/PathUtils.cpp
     src/filesystem/PathUtils.h
 
@@ -65,10 +73,13 @@ add_library(fylix_core STATIC
     src/ui/Icons.h
     src/ui/ItemDelegates.cpp
     src/ui/ItemDelegates.h
+    src/ui/FileBrowserExtras.cpp
     src/ui/FileDialogs.cpp
     src/ui/FileDialogs.h
     src/ui/PathBar.cpp
     src/ui/PathBar.h
+    src/ui/PathListModel.cpp
+    src/ui/PathListModel.h
     src/ui/PropertiesDialog.cpp
     src/ui/PropertiesDialog.h
     src/ui/SettingsDialog.cpp
@@ -76,6 +87,10 @@ add_library(fylix_core STATIC
 
     src/platform/DesktopApps.cpp
     src/platform/DesktopApps.h
+    src/platform/Devices.cpp
+    src/platform/Devices.h
+    src/platform/Network.cpp
+    src/platform/Network.h
     src/platform/WindowEffects.cpp
     src/platform/WindowEffects.h
 
@@ -84,7 +99,7 @@ add_library(fylix_core STATIC
 )
 
 target_include_directories(fylix_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(fylix_core PUBLIC Qt6::Widgets)
+target_link_libraries(fylix_core PUBLIC Qt6::Widgets Qt6::DBus)
 if(KF6WindowSystem_FOUND)
     target_link_libraries(fylix_core PRIVATE KF6::WindowSystem)
     target_compile_definitions(fylix_core PRIVATE FYLIX_HAVE_KWINDOWSYSTEM)
@@ -138,12 +153,14 @@ if(BUILD_TESTING)
         tst_archive
         tst_desktopapps
         tst_fileactions
+        tst_features
         tst_stress
     )
 
     foreach(test_name IN LISTS FYLIX_TESTS)
         add_executable(${test_name} tests/${test_name}.cpp)
         target_link_libraries(${test_name} PRIVATE fylix_core Qt6::Test)
+        target_compile_definitions(${test_name} PRIVATE FYLIX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
         target_compile_options(${test_name} PRIVATE
             $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>
         )

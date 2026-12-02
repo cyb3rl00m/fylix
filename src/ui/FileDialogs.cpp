@@ -1,7 +1,12 @@
 #include "FileDialogs.h"
 
+#include "filesystem/Jobs.h"
+#include "filesystem/Trash.h"
+#include "platform/Network.h"
+
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
@@ -13,8 +18,13 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocale>
+#include <QMessageBox>
 #include <QMimeDatabase>
+#include <QPointer>
 #include <QPushButton>
+#include <QStandardPaths>
+#include <QThreadPool>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace {
@@ -361,6 +371,136 @@ QString OpenWithDialog::mimeType() const {
     return m_mimeType;
 }
 
+// --- NetworkDialog -----------------------------------------------------------
+
+NetworkDialog::NetworkDialog(QWidget* parent) : QDialog(parent) {
+    setObjectName(QStringLiteral("networkDialog"));
+    setWindowTitle(QStringLiteral("Connect to Server"));
+    setMinimumWidth(460);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(20, 18, 20, 16);
+    layout->setSpacing(12);
+
+    auto* intro = new QLabel(
+        QStringLiteral("Open a Windows/Samba share, an SFTP server, FTP, WebDAV or NFS."), this);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+
+    auto* form = new QFormLayout;
+    form->setSpacing(10);
+    m_address = new QComboBox(this);
+    m_address->setObjectName(QStringLiteral("serverAddress"));
+    m_address->setEditable(true);
+    m_address->lineEdit()->setPlaceholderText(
+        QStringLiteral("smb://nas/share  ·  sftp://user@host  ·  \\\\pc\\share"));
+    for (const Network::Place& place : Network::savedPlaces()) {
+        m_address->addItem(place.label, place.url);
+    }
+    m_address->setCurrentIndex(-1);
+    form->addRow(QStringLiteral("Address:"), m_address);
+    m_user = new QLineEdit(this);
+    m_user->setObjectName(QStringLiteral("serverUser"));
+    m_user->setPlaceholderText(QStringLiteral("Optional"));
+    form->addRow(QStringLiteral("User name:"), m_user);
+    m_password = new QLineEdit(this);
+    m_password->setObjectName(QStringLiteral("serverPassword"));
+    m_password->setEchoMode(QLineEdit::Password);
+    m_password->setPlaceholderText(QStringLiteral("Optional, never saved"));
+    form->addRow(QStringLiteral("Password:"), m_password);
+    layout->addLayout(form);
+
+    m_save = new QCheckBox(QStringLiteral("Add to the sidebar"), this);
+    m_save->setObjectName(QStringLiteral("serverSave"));
+    m_save->setChecked(true);
+    layout->addWidget(m_save);
+
+    const QStringList helpers = Network::availableHelpers();
+    m_status = mutedLabel(
+        helpers.isEmpty()
+            ? QStringLiteral("No network helper found. Install kio-fuse (KDE), gvfs (GNOME) or "
+                             "sshfs (SFTP only).")
+            : QStringLiteral("Looking for servers on your network…"),
+        this);
+    layout->addWidget(m_status);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Connect"));
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+
+    // Choosing a found server fills in its address.
+    connect(m_address, &QComboBox::activated, this, [this](int index) {
+        const QString url = m_address->itemData(index).toString();
+        if (!url.isEmpty()) {
+            m_address->setEditText(url);
+        }
+    });
+
+    QPointer<NetworkDialog> self(this);
+    QThreadPool::globalInstance()->start([self]() {
+        const QList<Network::Place> found = Network::discoverServers();
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, found]() {
+            if (self == nullptr) {
+                return;
+            }
+            for (const Network::Place& place : found) {
+                if (self->m_address->findData(place.url) < 0) {
+                    self->m_address->addItem(place.label, place.url);
+                }
+            }
+            if (QStandardPaths::findExecutable(QStringLiteral("avahi-browse")).isEmpty()) {
+                self->m_status->setText(QStringLiteral(
+                    "Type an address. (Install avahi to find servers automatically.)"));
+            } else if (!Network::availableHelpers().isEmpty()) {
+                self->m_status->setText(
+                    found.isEmpty()
+                        ? QStringLiteral("No servers announced themselves on your network.")
+                        : QStringLiteral("Found %1 on your network: pick from the list.")
+                              .arg(found.size() == 1
+                                       ? QStringLiteral("1 server")
+                                       : QStringLiteral("%1 servers").arg(found.size())));
+            }
+        });
+    });
+}
+
+QString NetworkDialog::url() const {
+    const QString text = m_address->currentText().trimmed();
+    const int index = m_address->findText(text);
+    const QString stored = index >= 0 ? m_address->itemData(index).toString() : QString();
+    return Network::normalizeUrl(stored.isEmpty() ? text : stored);
+}
+
+QString NetworkDialog::label() const {
+    const QUrl parsed(url());
+    const QString path = parsed.path(QUrl::FullyDecoded).section(QLatin1Char('/'), 1, 1);
+    return path.isEmpty() ? parsed.host() : QStringLiteral("%1 on %2").arg(path, parsed.host());
+}
+
+QString NetworkDialog::user() const {
+    return m_user->text().trimmed();
+}
+
+QString NetworkDialog::password() const {
+    return m_password->text();
+}
+
+bool NetworkDialog::saveToSidebar() const {
+    return m_save->isChecked();
+}
+
+void NetworkDialog::done(int result) {
+    if (result == QDialog::Accepted && url().isEmpty()) {
+        m_status->setText(
+            QStringLiteral("Enter an address such as smb://server/share or sftp://user@host."));
+        m_address->setFocus();
+        return;
+    }
+    QDialog::done(result);
+}
+
 // --- helpers -----------------------------------------------------------------
 
 namespace FileDialogs {
@@ -378,6 +518,37 @@ QString askPassword(QWidget* parent, const QString& archiveName, bool wrongPassw
                                                    QString(),
                                                    &accepted);
     return accepted ? password : QString();
+}
+
+bool emptyTrash(QWidget* parent) {
+    const QStringList items = Trash::itemsToEmpty();
+    qsizetype count = 0;
+    for (const QString& item : items) {
+        count += item.contains(QLatin1String("/files/")) ? 1 : 0;
+    }
+    if (count == 0) {
+        QMessageBox::information(
+            parent, QStringLiteral("Empty Trash"), QStringLiteral("The Trash is already empty."));
+        return false;
+    }
+    QMessageBox box(
+        QMessageBox::Warning,
+        QStringLiteral("Empty Trash"),
+        count == 1 ? QStringLiteral("Permanently delete the item in the Trash?")
+                   : QStringLiteral("Permanently delete all %1 items in the Trash?").arg(count),
+        QMessageBox::Cancel,
+        parent);
+    box.setInformativeText(QStringLiteral("This cannot be undone."));
+    QPushButton* empty = box.addButton(QStringLiteral("Empty Trash"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() != empty) {
+        return false;
+    }
+    auto* job = new DeleteJob(items);
+    job->setTitle(QStringLiteral("Emptying the Trash"));
+    JobManager::instance().start(job);
+    return true;
 }
 
 } // namespace FileDialogs

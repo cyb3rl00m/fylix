@@ -77,7 +77,35 @@ class OpenWithDialog final : public QDialog {
     QCheckBox* m_remember = nullptr;
 };
 
+// "Connect to Server": address (with servers found on the network), optional
+// user name and password, and whether to keep it in the sidebar.
+class NetworkDialog final : public QDialog {
+    Q_OBJECT
+
+  public:
+    explicit NetworkDialog(QWidget* parent = nullptr);
+
+    [[nodiscard]] QString url() const;
+    [[nodiscard]] QString label() const;
+    [[nodiscard]] QString user() const;
+    [[nodiscard]] QString password() const;
+    [[nodiscard]] bool saveToSidebar() const;
+
+  protected:
+    void done(int result) override;
+
+  private:
+    QComboBox* m_address = nullptr;
+    QLineEdit* m_user = nullptr;
+    QLineEdit* m_password = nullptr;
+    QCheckBox* m_save = nullptr;
+    QLabel* m_status = nullptr;
+};
+
 namespace FileDialogs {
 // Asks for an archive password; empty when cancelled.
 [[nodiscard]] QString askPassword(QWidget* parent, const QString& archiveName, bool wrongPassword);
+// Asks, then permanently deletes everything in the Trash in the background.
+// Returns false when the user said no or the Trash was already empty.
+bool emptyTrash(QWidget* parent);
 } // namespace FileDialogs

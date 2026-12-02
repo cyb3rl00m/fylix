@@ -11,6 +11,13 @@ BrowserTab::BrowserTab(const QString& initialPath, QWidget* parent) : QWidget(pa
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
+    m_indicator = new QWidget(this);
+    m_indicator->setObjectName(QStringLiteral("paneIndicator"));
+    m_indicator->setAttribute(Qt::WA_StyledBackground);
+    m_indicator->setFixedHeight(2);
+    m_indicator->hide();
+    layout->addWidget(m_indicator);
+
     // FileBrowser falls back to the home directory when initialPath is unusable.
     m_browser = new FileBrowser(initialPath, this);
     layout->addWidget(m_browser);
@@ -69,6 +76,7 @@ bool BrowserTab::navigateTo(const QString& path) {
 
     const QString cleanPath = QDir::cleanPath(target.absoluteFilePath());
     if (cleanPath == currentPath()) {
+        m_browser->closeList(); // e.g. opening the current folder from search results
         return true;
     }
 
@@ -129,4 +137,8 @@ void BrowserTab::goUp() {
 
 void BrowserTab::refresh() {
     m_browser->refresh();
+}
+
+void BrowserTab::setActiveIndicator(bool active) {
+    m_indicator->setVisible(active);
 }

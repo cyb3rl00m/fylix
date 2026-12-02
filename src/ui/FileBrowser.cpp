@@ -4,11 +4,15 @@
 #include "filesystem/FileClipboard.h"
 #include "filesystem/Jobs.h"
 #include "filesystem/PathUtils.h"
+#include "filesystem/RecentItems.h"
+#include "filesystem/Trash.h"
+#include "filesystem/UndoManager.h"
 #include "platform/DesktopApps.h"
 #include "themes/ThemeManager.h"
 #include "ui/FileDialogs.h"
 #include "ui/Icons.h"
 #include "ui/ItemDelegates.h"
+#include "ui/PathListModel.h"
 #include "ui/PropertiesDialog.h"
 
 #include <QAbstractItemView>
@@ -28,6 +32,7 @@
 #include <QIcon>
 #include <QInputDialog>
 #include <QItemSelectionModel>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLineEdit>
 #include <QListView>
@@ -39,8 +44,10 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSet>
+#include <QSettings>
 #include <QStackedWidget>
 #include <QStorageInfo>
+#include <QThread>
 #include <QTimer>
 #include <QTreeView>
 #include <QUrl>
@@ -137,7 +144,8 @@ FileBrowser::FileBrowser(const QString& initialPath, QWidget* parent) : QWidget(
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(m_viewStack);
+    layout->setSpacing(0);
+    layout->addWidget(m_viewStack, 1);
 
     // Keyboard actions scoped to this browser so they never fire while the user
     // is typing in the location bar or another widget. The same actions appear
@@ -250,6 +258,12 @@ FileBrowser::FileBrowser(const QString& initialPath, QWidget* parent) : QWidget(
     connect(m_model, &QAbstractItemModel::modelReset, this, &FileBrowser::contentsChanged);
     connect(m_model, &QAbstractItemModel::layoutChanged, this, &FileBrowser::contentsChanged);
 
+    const QSettings settings;
+    setZoomLevel(settings.value(QStringLiteral("view/zoom"), 1).toInt());
+    setSort(
+        settings.value(QStringLiteral("view/sortColumn"), 0).toInt(),
+        static_cast<Qt::SortOrder>(settings.value(QStringLiteral("view/sortOrder"), 0).toInt()));
+
     if (!setDirectory(initialPath)) {
         setDirectory(QDir::homePath());
     }
@@ -268,6 +282,19 @@ FileBrowser::ViewMode FileBrowser::viewMode() const noexcept {
 }
 
 QString FileBrowser::statusText() const {
+    if (isShowingList()) {
+        const int count = m_listModel->rowCount();
+        QString text = count == 1 ? QStringLiteral("1 result")
+                                  : QStringLiteral("%1 results").arg(QLocale().toString(count));
+        if (m_listKind == ListKind::Search && m_searchRunning) {
+            text = QStringLiteral("Searching… %1 found").arg(QLocale().toString(count));
+        } else if (m_listKind != ListKind::Search) {
+            text = count == 1 ? QStringLiteral("1 item")
+                              : QStringLiteral("%1 items").arg(QLocale().toString(count));
+        }
+        const qsizetype selected = selectedItemCount();
+        return selected > 0 ? text + QStringLiteral(", %1 selected").arg(selected) : text;
+    }
     const QModelIndex rootIndex = m_model->index(m_currentPath);
     const int itemCount = m_model->rowCount(rootIndex);
 
@@ -289,6 +316,9 @@ bool FileBrowser::setDirectory(const QString& path) {
     }
 
     const QString resolvedPath = QDir::cleanPath(target.absoluteFilePath());
+    if (isShowingList()) {
+        closeList();
+    }
     if (resolvedPath == m_currentPath) {
         return true;
     }
@@ -297,6 +327,8 @@ bool FileBrowser::setDirectory(const QString& path) {
     m_pendingSelection.clear();
     m_model->setRootPath(m_currentPath);
     applyRootIndex();
+    RecentItems::addLocation(m_currentPath);
+    updateInfoBar();
 
     emit directoryChanged(m_currentPath);
     emit contentsChanged();
@@ -316,6 +348,9 @@ void FileBrowser::applyRootIndex() {
 
 void FileBrowser::setViewMode(ViewMode mode) {
     m_viewMode = mode;
+    if (isShowingList()) {
+        return; // applied when the list closes
+    }
 
     switch (mode) {
     case ViewMode::Icons:
@@ -367,7 +402,11 @@ void FileBrowser::handleActivation(const QModelIndex& index) {
         return;
     }
 
-    const QFileInfo info(m_model->filePath(index.siblingAtColumn(0)));
+    openPath(m_model->filePath(index.siblingAtColumn(0)));
+}
+
+void FileBrowser::openPath(const QString& target) {
+    const QFileInfo info(target);
 
     if (info.isDir()) {
         emit directoryActivated(info.absoluteFilePath());
@@ -405,7 +444,7 @@ void FileBrowser::openSelected() {
         return;
     }
     if (paths.size() == 1) {
-        handleActivation(m_model->index(paths.constFirst()));
+        openPath(paths.constFirst());
         return;
     }
     // Several files: open them together with the default app of the first.
@@ -518,19 +557,31 @@ void FileBrowser::populateContextMenu(QMenu* menu, bool onItems) {
                                ? QStringLiteral("Paste %1 Items").arg(clipboard.paths.size())
                                : QStringLiteral("Paste"));
 
+    if (isShowingList()) {
+        if (onItems) {
+            populateListMenu(menu);
+        } else {
+            QAction* back =
+                menu->addAction(Icons::icon(Icons::Name::Back), QStringLiteral("Back to Folder"));
+            connect(back, &QAction::triggered, this, &FileBrowser::closeList);
+        }
+        return;
+    }
+
     if (!onItems) {
         // --- folder background ---
+        if (isInTrash()) {
+            QAction* empty =
+                menu->addAction(Icons::icon(Icons::Name::Delete), QStringLiteral("Empty Trash"));
+            empty->setEnabled(!Trash::isEmpty());
+            connect(empty, &QAction::triggered, this, &FileBrowser::emptyTrash);
+            menu->addSeparator();
+        }
         QMenu* create =
             menu->addMenu(Icons::icon(Icons::Name::NewFile), QStringLiteral("Create New"));
         ThemeManager::prepareMenu(create);
-        QAction* newFolder =
-            create->addAction(Icons::icon(Icons::Name::NewFolder), QStringLiteral("Folder…"));
-        newFolder->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N));
-        connect(newFolder, &QAction::triggered, this, &FileBrowser::createFolder);
-        QAction* newFile =
-            create->addAction(Icons::icon(Icons::Name::File), QStringLiteral("Empty File…"));
-        connect(newFile, &QAction::triggered, this, &FileBrowser::createEmptyFile);
-        create->setEnabled(canWriteHere);
+        populateCreateMenu(create);
+        create->setEnabled(canWriteHere && !isInTrash());
 
         menu->addAction(m_pasteAction);
         m_pasteAction->setEnabled(clipboardHasFiles && canWriteHere);
@@ -649,10 +700,31 @@ void FileBrowser::populateContextMenu(QMenu* menu, bool onItems) {
     }
     menu->addAction(m_duplicateAction);
     m_duplicateAction->setEnabled(parentWritable);
+    const QString otherPane = m_otherPane ? m_otherPane() : QString();
+    if (!otherPane.isEmpty() && otherPane != m_currentPath) {
+        QAction* copyOther =
+            menu->addAction(Icons::icon(Icons::Name::Copy), QStringLiteral("Copy to Other Pane"));
+        connect(copyOther, &QAction::triggered, this, &FileBrowser::copyToOtherPane);
+        QAction* moveOther =
+            menu->addAction(Icons::icon(Icons::Name::MoveTo), QStringLiteral("Move to Other Pane"));
+        moveOther->setEnabled(parentWritable);
+        connect(moveOther, &QAction::triggered, this, &FileBrowser::moveToOtherPane);
+    }
     menu->addAction(m_renameAction);
     m_renameAction->setEnabled(count == 1 && parentWritable);
     menu->addSeparator();
 
+    if (isInTrash()) {
+        // Items already in the Trash can only be restored or deleted.
+        QAction* restore =
+            menu->addAction(Icons::icon(Icons::Name::Undo), QStringLiteral("Restore"));
+        connect(restore, &QAction::triggered, this, &FileBrowser::restoreSelected);
+        menu->addAction(m_deleteAction);
+        m_deleteAction->setEnabled(parentWritable);
+        menu->addSeparator();
+        menu->addAction(m_propertiesAction);
+        return;
+    }
     menu->addAction(m_trashAction);
     m_trashAction->setEnabled(parentWritable);
     // As in Dolphin, holding Shift while opening the menu offers deleting
@@ -776,7 +848,7 @@ void FileBrowser::duplicateSelected() {
     }
     auto* job = new TransferJob(items, FileOps::Mode::Copy);
     job->setTitle(QStringLiteral("Duplicating %1").arg(itemsText(items.size())));
-    watchJob(job, m_currentPath);
+    watchJob(job, m_currentPath, QStringLiteral("Duplicate"));
     JobManager::instance().start(job);
 }
 
@@ -829,7 +901,21 @@ bool FileBrowser::transfer(const QStringList& sources,
             .arg(mode == FileOps::Mode::Copy ? QStringLiteral("Copying") : QStringLiteral("Moving"),
                  itemsText(items.size()),
                  folderLabel(directory)));
-    watchJob(job, directory);
+    watchJob(job, directory, mode == FileOps::Mode::Copy ? QStringLiteral("Copy") : QString());
+    if (mode == FileOps::Mode::Move) {
+        connect(job, &Job::finished, job, [items]() {
+            QList<QPair<QString, QString>> moves;
+            for (const FileOps::Item& item : items) {
+                if (item.conflict != FileOps::Conflict::Skip &&
+                    item.conflict != FileOps::Conflict::Ask &&
+                    item.conflict != FileOps::Conflict::Replace && QFileInfo::exists(item.target) &&
+                    !QFileInfo::exists(item.source)) {
+                    moves.append({item.source, item.target});
+                }
+            }
+            UndoManager::instance().recordMove(QStringLiteral("Move"), moves);
+        });
+    }
     JobManager::instance().start(job);
     return true;
 }
@@ -853,12 +939,19 @@ void FileBrowser::linkInto(const QStringList& sources, const QString& directory)
                              QStringLiteral("These links could not be created:\n\n%1")
                                  .arg(failed.join(QLatin1Char('\n'))));
     }
+    UndoManager::instance().recordCreate(QStringLiteral("Create Link"), created);
     if (QDir::cleanPath(directory) == m_currentPath) {
         selectPaths(created);
     }
 }
 
-void FileBrowser::watchJob(Job* job, const QString& directory) {
+void FileBrowser::watchJob(Job* job, const QString& directory, const QString& undoText) {
+    if (!undoText.isEmpty()) {
+        // Recorded even if this tab is closed before the job ends.
+        connect(job, &Job::finished, job, [job, undoText]() {
+            UndoManager::instance().recordCreate(undoText, job->results());
+        });
+    }
     QPointer<FileBrowser> self(this);
     const QString target = QDir::cleanPath(directory);
     connect(job, &Job::finished, this, [self, job, target]() {
@@ -936,7 +1029,7 @@ void FileBrowser::startCompression(const QStringList& paths,
                                    Archive::Format format,
                                    const QString& password) {
     ArchiveJob* job = ArchiveJob::compress(paths, archive, format, password);
-    watchJob(job, QFileInfo(archive).absolutePath());
+    watchJob(job, QFileInfo(archive).absolutePath(), QStringLiteral("Compress"));
     JobManager::instance().start(job);
 }
 
@@ -979,7 +1072,7 @@ void FileBrowser::startExtraction(const QStringList& archives,
         job->setPasswordProvider([dialogParent](const QString& name, bool wrong) {
             return FileDialogs::askPassword(dialogParent, name, wrong);
         });
-        watchJob(job, destination);
+        watchJob(job, destination, QStringLiteral("Extract"));
         JobManager::instance().start(job);
     }
 }
@@ -1113,16 +1206,28 @@ void FileBrowser::dropUrls(const QStringList& sources,
 // --- delete and properties ---------------------------------------------------
 
 void FileBrowser::moveSelectedToTrash() {
+    if (isInTrash() && !isShowingList()) {
+        deleteSelectedPermanently(); // already in the Trash
+        return;
+    }
     const QStringList paths = selectedPaths();
     if (paths.isEmpty()) {
         return;
     }
 
     QStringList failed;
+    QStringList trashed;
     for (const QString& path : paths) {
-        if (!QFile::moveToTrash(path)) {
+        QString location;
+        if (QFile::moveToTrash(path, &location)) {
+            trashed.append(location);
+        } else {
             failed.append(QFileInfo(path).fileName());
         }
+    }
+    UndoManager::instance().recordTrash(QStringLiteral("Move to Trash"), trashed);
+    if (isShowingList()) {
+        m_listModel->removeMissing();
     }
 
     if (!failed.isEmpty()) {
@@ -1276,46 +1381,57 @@ QString FileBrowser::promptForNewName(const QString& title,
     return name;
 }
 
-void FileBrowser::createFolder() {
-    const QString name =
-        promptForNewName(QStringLiteral("Create Folder"), QStringLiteral("Folder name:"));
+QString FileBrowser::createUniqueItem(const QString& title,
+                                      const QString& label,
+                                      const QString& suggestedName,
+                                      const std::function<bool(const QString& path)>& create) {
+    const QString name = promptForNewName(title, label, suggestedName);
     if (name.isEmpty()) {
-        return;
+        return {};
     }
 
-    if (QFileInfo::exists(QDir(m_currentPath).filePath(name))) {
+    const QString path = QDir(m_currentPath).filePath(name);
+    if (QFileInfo::exists(path) || QFileInfo(path).isSymLink()) {
         QMessageBox::warning(this,
-                             QStringLiteral("Unable to Create Folder"),
+                             QStringLiteral("Unable to Create"),
                              QStringLiteral("An item named \"%1\" already exists.").arg(name));
-        return;
+        return {};
     }
 
-    if (!QDir(m_currentPath).mkdir(name)) {
+    if (!create(path)) {
         QMessageBox::warning(
             this,
-            QStringLiteral("Unable to Create Folder"),
-            QStringLiteral("The folder could not be created. Check its name and permissions."));
-        return;
+            QStringLiteral("Unable to Create"),
+            QStringLiteral("\"%1\" could not be created. Check its name and permissions.")
+                .arg(name));
+        return {};
     }
 
+    UndoManager::instance().recordCreate(title, {path});
     refresh();
+    selectPaths({path});
+    return path;
 }
 
+void FileBrowser::createFolder() {
+    createUniqueItem(QStringLiteral("Create Folder"),
+                     QStringLiteral("Folder name:"),
+                     QString(),
+                     [](const QString& path) { return QDir().mkdir(path); });
+}
+
+namespace {
+bool createEmptyFileAt(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+}
+} // namespace
+
 void FileBrowser::createEmptyFile() {
-    const QString name =
-        promptForNewName(QStringLiteral("Create Empty File"), QStringLiteral("File name:"));
-    if (name.isEmpty()) {
-        return;
-    }
-
-    QFile file(QDir(m_currentPath).filePath(name));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-        QMessageBox::warning(this, QStringLiteral("Unable to Create File"), file.errorString());
-        return;
-    }
-
-    file.close();
-    refresh();
+    createUniqueItem(QStringLiteral("Create Empty File"),
+                     QStringLiteral("File name:"),
+                     QString(),
+                     createEmptyFileAt);
 }
 
 void FileBrowser::renameSelected() {
@@ -1353,7 +1469,15 @@ void FileBrowser::renameSelected() {
         return;
     }
 
+    const QString newPath = parentDirectory.filePath(newName);
+    UndoManager::instance().recordMove(QStringLiteral("Rename"),
+                                       {{sourceInfo.absoluteFilePath(), newPath}});
+    if (isShowingList()) {
+        m_listModel->removeMissing();
+        return;
+    }
     refresh();
+    selectPaths({newPath});
 }
 
 // --- queries -----------------------------------------------------------------
@@ -1366,6 +1490,14 @@ QStringList FileBrowser::selectedPaths() const {
     QAbstractItemView* view = activeView();
     if (view == nullptr || view->selectionModel() == nullptr) {
         return {};
+    }
+    if (view == m_listView) {
+        QStringList paths;
+        const QModelIndexList rows = view->selectionModel()->selectedRows();
+        for (const QModelIndex& row : rows) {
+            paths.append(m_listModel->pathAt(row.row()));
+        }
+        return paths;
     }
 
     // Walks the selection ranges instead of selectedIndexes() (which would
@@ -1437,6 +1569,20 @@ QString FileBrowser::freeSpaceText() const {
 }
 
 bool FileBrowser::eventFilter(QObject* watched, QEvent* event) {
+    if ((watched == m_searchField || watched == m_filterField) &&
+        event->type() == QEvent::KeyPress &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        if (watched == m_searchField) {
+            closeList();
+        } else {
+            m_filterField->clear();
+            m_filterBar->hide();
+        }
+        if (QAbstractItemView* view = activeView()) {
+            view->setFocus();
+        }
+        return true;
+    }
     QAbstractItemView* view = activeView();
     if (view == nullptr || watched != view->viewport()) {
         return QWidget::eventFilter(watched, event);

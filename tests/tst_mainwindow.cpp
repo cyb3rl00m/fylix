@@ -148,7 +148,7 @@ void MainWindowTest::hiddenFilesSettingAppliesToAllAndNewTabs() {
     hiddenAction->setChecked(true);
 
     for (int i = 0; i < window.tabWidget()->count(); ++i) {
-        auto* tab = qobject_cast<BrowserTab*>(window.tabWidget()->widget(i));
+        auto* tab = window.browserTabAt(i);
         QVERIFY(tab->browser()->model()->showHidden());
     }
 

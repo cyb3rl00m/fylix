@@ -1,3 +1,11 @@
+fylix (0.4.0-1) unstable; urgency=medium
+
+  * Split view, file search with filters, Dolphin-style main menu.
+  * Devices from UDisks2 and KDE Connect, network shares, Recent section.
+  * Empty Trash and Restore, undo/redo, zoom and sorting.
+
+ -- Fylix File Manager contributors <maintainers@fylix.invalid>  Wed, 02 Dec 2026 13:00:00 +0100
+
 fylix (0.3.0-1) unstable; urgency=medium
 
   * Full right-click menu with Open With, cut/copy/paste, duplicate,
