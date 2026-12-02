@@ -134,8 +134,13 @@ bool DirectoryModel::isDirectory(const QModelIndex& modelIndex) const {
     return fileInfo(modelIndex).isDir();
 }
 
+void DirectoryModel::setBaseFilters(QDir::Filters filters) {
+    m_baseFilters = filters;
+    updateFilters();
+}
+
 void DirectoryModel::updateFilters() {
-    QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot;
+    QDir::Filters filters = m_baseFilters | QDir::NoDotAndDotDot;
 
     if (m_showHidden) {
         filters |= QDir::Hidden | QDir::System;

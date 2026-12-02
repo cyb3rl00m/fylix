@@ -6,7 +6,7 @@
 
 **A fast, lightweight file manager for Linux, with themes, transparency and blur.**
 
-![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-6e9bff)
+![Version 0.5.0](https://img.shields.io/badge/version-0.5.0-6e9bff)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3584e4)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Linux-555555?logo=linux&logoColor=white)
 ![Qt 6](https://img.shields.io/badge/Qt%206-C%2B%2B20-41cd52?logo=qt&logoColor=white)
@@ -109,6 +109,29 @@ wallpaper behind it.
   you visited.
 - **Trash:** right-click it for **Empty Trash**. Inside the Trash a bar offers **Restore** and
   **Empty Trash**, and restored files go back to where they came from.
+
+## Save and open dialogs for other apps
+
+<img src="docs/file-dialog.png" width="760" alt="Fylix's save dialog opened by Firefox's Save Image As, with Places, Remote, Recent and Devices, a Name field and a file type list">
+
+Turn on **☰ → Configure → Use Fylix for File Dialogs**. Two things change:
+
+- **Save and open dialogs** of Firefox, Chromium, GTK apps and Flatpak apps (everything that asks
+  the desktop portal for a file dialog) become Fylix's own: the same sidebar, breadcrumbs and
+  views, a **Name** field, a **File type** list that hides other files and switches the extension
+  as you change it, **Create Folder**, hidden files, and a warning before replacing a file.
+- **"Show in Folder"** (for example in Firefox's downloads list) opens Fylix with the file
+  selected, instead of Dolphin.
+
+Restart apps that were already open. KDE's own apps (Kate, Okular, …) keep KDE's built-in dialog,
+because they don't go through the portal. Turn the option off to get KDE's dialogs back.
+
+Under the hood: Fylix ships an `xdg-desktop-portal` backend, and the option writes
+`org.freedesktop.impl.portal.FileChooser=fylix;kde` into
+`~/.config/xdg-desktop-portal/kde-portals.conf` (if Fylix is ever uninstalled, KDE's dialog is used
+again), plus a `~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service` file for Show
+in Folder. A small background process (`fylix --service`) starts when a dialog is needed and
+exits a minute after the last one closes.
 
 ## Right-click menu
 
@@ -228,12 +251,12 @@ sudo apt install build-essential cmake ninja-build qt6-base-dev libqt6svg6 dpkg-
 git clone https://github.com/cyb3rl00m/fylix.git
 cd fylix
 bash packaging/debian/build.sh
-sudo apt install ./dist/fylix_0.4.0-1_*.deb
+sudo apt install ./dist/fylix_0.5.0-1_*.deb
 sudo apt install 7zip unrar plocate avahi-utils   # optional (unrar is in "multiverse"/"non-free")
 ```
 
 Or download the ready-made `.deb` from the [latest release](https://github.com/cyb3rl00m/fylix/releases/latest)
-(built on Ubuntu 24.04) and install it with `sudo apt install ./fylix_0.4.0-1_amd64.deb`.
+(built on Ubuntu 24.04) and install it with `sudo apt install ./fylix_0.5.0-1_amd64.deb`.
 
 GNOME and most other desktops already have gvfs for network shares; on KDE, install `kio-fuse`.
 
@@ -423,12 +446,12 @@ speed.
 
 ```text
 src/filesystem/   Directory model, file operations and jobs, archives, search, Trash, undo, recent items
-src/ui/           File views, search results, path bar, sidebar, dialogs, delegates, icons
+src/ui/           File views, search results, path bar, sidebar, dialogs (incl. the save/open dialog), icons
 src/mainwindow/   Window layout, split panes, main menu, actions and painting
 src/themes/       Built-in themes, palette and stylesheet
-src/platform/     Desktop apps, devices (UDisks2, KDE Connect), network shares, blur
+src/platform/     Desktop apps, devices (UDisks2, KDE Connect), network shares, portal / FileManager1, blur
 tests/data/       Test fixtures, including fake UDisks2 / KDE Connect D-Bus services
-packaging/        Arch PKGBUILD, Debian packaging and desktop entry
+packaging/        Arch PKGBUILD, Debian packaging, desktop entry, portal files
 scripts/check.sh  Local checks (replaces CI)
 ```
 

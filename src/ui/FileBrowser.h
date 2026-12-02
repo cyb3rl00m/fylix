@@ -107,6 +107,9 @@ class FileBrowser final : public QWidget {
     // Clicks toggle selection instead of replacing it.
     void setSelectionModeEnabled(bool enabled);
 
+    // Called instead of opening a file with its app (a file dialog accepts it).
+    void setFileActivationHandler(std::function<void(const QString& path)> handler);
+
     // In a split window: the folder shown by the other pane (empty if none).
     void setOtherPaneProvider(std::function<QString()> provider);
     void copyToOtherPane();
@@ -252,6 +255,7 @@ class FileBrowser final : public QWidget {
     QLineEdit* m_filterField = nullptr;
     int m_zoomLevel = 1;
     std::function<QString()> m_otherPane;
+    std::function<void(const QString&)> m_fileActivation;
 
     QStringList m_pendingSelection;
     QElapsedTimer m_pendingSince;

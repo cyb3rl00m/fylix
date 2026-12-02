@@ -414,6 +414,10 @@ void FileBrowser::openPath(const QString& target) {
     }
 
     const QString path = info.absoluteFilePath();
+    if (m_fileActivation) {
+        m_fileActivation(path);
+        return;
+    }
     const DesktopApp app = DesktopApps::defaultFor(DesktopApps::mimeTypeOf(path));
     if (app.isValid()) {
         QString error;
@@ -437,13 +441,17 @@ void FileBrowser::openPath(const QString& target) {
     }
 }
 
+void FileBrowser::setFileActivationHandler(std::function<void(const QString&)> handler) {
+    m_fileActivation = std::move(handler);
+}
+
 void FileBrowser::openSelected() {
     QAbstractItemView* view = activeView();
     const QStringList paths = selectedPaths();
     if (view == nullptr || paths.isEmpty()) {
         return;
     }
-    if (paths.size() == 1) {
+    if (paths.size() == 1 || m_fileActivation) {
         openPath(paths.constFirst());
         return;
     }

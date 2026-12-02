@@ -5,6 +5,20 @@ All notable changes to Fylix are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-02
+
+### Added
+
+- Fylix as the save and open dialog of other apps (Firefox, Chromium, GTK and Flatpak apps)
+  through an xdg-desktop-portal FileChooser backend: sidebar, breadcrumbs, details and icons
+  views, Name field, file type filters (globs and MIME types) that switch the extension, choices,
+  folder picking, multiple selection, Create Folder, hidden files, overwrite warning, and cancel
+  from the app. Saving several files never replaces existing ones.
+- "Show in Folder" opens Fylix with the item selected (org.freedesktop.FileManager1:
+  ShowFolders, ShowItems, ShowItemProperties).
+- Configure → Use Fylix for File Dialogs turns both on and off for the current user.
+- `fylix --service`: the background process D-Bus starts for these; it exits when idle.
+
 ## [0.4.0] - 2026-12-02
 
 ### Added

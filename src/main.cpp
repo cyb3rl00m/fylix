@@ -1,14 +1,17 @@
 #include "filesystem/PathUtils.h"
 #include "mainwindow/MainWindow.h"
+#include "platform/Portal.h"
 #include "themes/ThemeManager.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDBusConnection>
 #include <QDir>
 #include <QFileInfo>
 #include <QIcon>
 #include <QSettings>
+#include <QTimer>
 
 namespace {
 
@@ -68,6 +71,11 @@ int main(int argc, char* argv[]) {
     parser.setApplicationDescription(QStringLiteral("A modern, lightweight Linux file manager"));
     parser.addHelpOption();
     parser.addVersionOption();
+    const QCommandLineOption serviceOption(
+        QStringLiteral("service"),
+        QStringLiteral("Run in the background as the file dialog (xdg-desktop-portal) and "
+                       "\"Show in Folder\" service. Started by D-Bus when needed."));
+    parser.addOption(serviceOption);
     parser.addPositionalArgument(
         QStringLiteral("locations"),
         QStringLiteral("Folders, files or file:// URLs to open. A file opens its folder."),
@@ -85,6 +93,33 @@ int main(int argc, char* argv[]) {
     }
 
     ensureIconTheme();
+
+    if (parser.isSet(serviceOption)) {
+        // No main window: dialogs and windows open on request. The process
+        // leaves a minute after the last one closes, so it costs nothing idle.
+        QSettings settings;
+        (void)ThemeManager::apply(settings
+                                      .value(QStringLiteral("appearance/theme"),
+                                             QString::fromLatin1(ThemeManager::DefaultTheme))
+                                      .toString());
+        application.setQuitOnLastWindowClosed(false);
+        const Portal::FileChooser* chooser =
+            Portal::registerServices(QDBusConnection::sessionBus(), true);
+        QTimer idle;
+        int idleChecks = 0;
+        QObject::connect(&idle, &QTimer::timeout, &application, [&]() {
+            bool busy = chooser->pendingCount() > 0;
+            for (const QWidget* widget : QApplication::topLevelWidgets()) {
+                busy = busy || widget->isVisible();
+            }
+            idleChecks = busy ? 0 : idleChecks + 1;
+            if (idleChecks >= 4) {
+                QApplication::quit();
+            }
+        });
+        idle.start(15000);
+        return application.exec();
+    }
 
     MainWindow window(initialPaths);
     window.show();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDir>
 #include <QFileSystemModel>
 #include <QString>
 
@@ -12,6 +13,10 @@ class DirectoryModel final : public QFileSystemModel {
     [[nodiscard]] bool showHidden() const noexcept;
 
     void setShowHidden(bool enabled);
+    // What is listed apart from hidden files: QDir::AllEntries by default. A
+    // file dialog adds QDir::AllDirs (folders ignore name filters) or lists
+    // folders only.
+    void setBaseFilters(QDir::Filters filters);
     void refreshDirectory(const QString& path);
 
     [[nodiscard]] QString pathForIndex(const QModelIndex& index) const;
@@ -19,6 +24,7 @@ class DirectoryModel final : public QFileSystemModel {
 
   private:
     bool m_showHidden = false;
+    QDir::Filters m_baseFilters = QDir::AllEntries;
 
     void updateFilters();
 };

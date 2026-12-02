@@ -27,7 +27,8 @@ Suggests:
  sshfs,
  plocate,
  avahi-utils,
- kdeconnect
+ kdeconnect,
+ xdg-desktop-portal
 Description: modern lightweight Linux file manager
  Fylix is a native Linux file manager built with C++20 and Qt 6 Widgets.
  It browses, copies, moves, compresses and extracts files (RAR, ZIP, 7z,

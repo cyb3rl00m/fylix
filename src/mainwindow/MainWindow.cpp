@@ -5,6 +5,7 @@
 #include "filesystem/PathUtils.h"
 #include "filesystem/Trash.h"
 #include "filesystem/UndoManager.h"
+#include "platform/Portal.h"
 #include "platform/WindowEffects.h"
 #include "themes/ThemeManager.h"
 #include "ui/BrowserTab.h"
@@ -1289,6 +1290,30 @@ void MainWindow::populateMainMenu() {
     QAction* shortcuts =
         configure->addAction(Icons::icon(Icons::Name::Info), QStringLiteral("Keyboard Shortcuts…"));
     connect(shortcuts, &QAction::triggered, this, &MainWindow::showShortcuts);
+    QAction* dialogs = configure->addAction(Icons::icon(Icons::Name::Window),
+                                            QStringLiteral("Use Fylix for File Dialogs"));
+    dialogs->setObjectName(QStringLiteral("fileDialogsAction"));
+    dialogs->setToolTip(QStringLiteral(
+        "Save and open dialogs of browsers and other apps, and \"Show in Folder\", use Fylix"));
+    dialogs->setCheckable(true);
+    dialogs->setChecked(Portal::isIntegrationEnabled());
+    connect(dialogs, &QAction::toggled, this, [this](bool enabled) {
+        QString error;
+        if (!Portal::setIntegrationEnabled(enabled, &error)) {
+            QMessageBox::warning(this, QStringLiteral("File Dialogs"), error);
+            return;
+        }
+        if (enabled) {
+            QMessageBox::information(
+                this,
+                QStringLiteral("File Dialogs"),
+                QStringLiteral(
+                    "Apps that use the desktop portal (Firefox, Chromium, GTK and Flatpak "
+                    "apps) now open Fylix to save and open files, and \"Show in Folder\" "
+                    "opens Fylix. Restart an app that is already open.\n\nKDE's own apps "
+                    "keep their built-in dialog."));
+        }
+    });
 
     QMenu* help = submenu(m_mainMenu, Icons::Name::Info, QStringLiteral("Help"));
     QAction* handbook =

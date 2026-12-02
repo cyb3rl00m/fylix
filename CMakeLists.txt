@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(Fylix
-    VERSION 0.4.0
+    VERSION 0.5.0
     DESCRIPTION "A modern, lightweight Linux file manager"
     LANGUAGES CXX
 )
@@ -74,6 +74,8 @@ add_library(fylix_core STATIC
     src/ui/ItemDelegates.cpp
     src/ui/ItemDelegates.h
     src/ui/FileBrowserExtras.cpp
+    src/ui/FileChooserDialog.cpp
+    src/ui/FileChooserDialog.h
     src/ui/FileDialogs.cpp
     src/ui/FileDialogs.h
     src/ui/PathBar.cpp
@@ -91,6 +93,8 @@ add_library(fylix_core STATIC
     src/platform/Devices.h
     src/platform/Network.cpp
     src/platform/Network.h
+    src/platform/Portal.cpp
+    src/platform/Portal.h
     src/platform/WindowEffects.cpp
     src/platform/WindowEffects.h
 
@@ -133,6 +137,19 @@ install(
     DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/applications"
 )
 
+# File dialogs for other apps: used once the user picks Fylix as the
+# FileChooser in portals.conf (Configure > Use Fylix for File Dialogs).
+configure_file(packaging/portal/org.freedesktop.impl.portal.desktop.fylix.service.in
+    org.freedesktop.impl.portal.desktop.fylix.service @ONLY)
+install(
+    FILES "${CMAKE_CURRENT_BINARY_DIR}/org.freedesktop.impl.portal.desktop.fylix.service"
+    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/dbus-1/services"
+)
+install(
+    FILES packaging/portal/fylix.portal
+    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/xdg-desktop-portal/portals"
+)
+
 install(
     FILES resources/icons/fylix.svg
     DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/scalable/apps"
@@ -154,6 +171,7 @@ if(BUILD_TESTING)
         tst_desktopapps
         tst_fileactions
         tst_features
+        tst_portal
         tst_stress
     )
 
