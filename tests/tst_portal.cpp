@@ -13,6 +13,7 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDragEnterEvent>
 #include <QFile>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -52,6 +53,20 @@ template <typename T> T* findTopLevel() {
     return nullptr;
 }
 
+// Stands in for Ark's drag source object.
+class FakeArk final : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.kde.ark.DndExtract")
+
+  public:
+    QStringList folders;
+
+  public slots:
+    void extractSelectedFilesTo(const QString& path) {
+        folders.append(path);
+    }
+};
+
 } // namespace
 
 class PortalTest final : public QObject {
@@ -71,6 +86,7 @@ class PortalTest final : public QObject {
     void dbusSaveOpenAndClose();
     void showItemsOpensWindow();
     void integrationToggleWritesFiles();
+    void dropFromArkExtracts();
 
   private:
     QTemporaryDir m_dir;
@@ -364,8 +380,13 @@ void PortalTest::integrationToggleWritesFiles() {
                             QStringLiteral("/xdg-desktop-portal/portals");
     QFile::remove(portals + QStringLiteral("/fylix.portal")); // from an earlier run
     QString error;
-    QVERIFY(!Portal::setIntegrationEnabled(true, &error)); // portal file not installed
-    QVERIFY(error.contains(QStringLiteral("fylix.portal")));
+    // Without the portal file installed (here or system-wide), enabling is refused.
+    if (QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+                               QStringLiteral("xdg-desktop-portal/portals/fylix.portal"))
+            .isEmpty()) {
+        QVERIFY(!Portal::setIntegrationEnabled(true, &error));
+        QVERIFY(error.contains(QStringLiteral("fylix.portal")));
+    }
 
     QDir().mkpath(portals);
     QVERIFY(QFile::copy(QStringLiteral(FYLIX_TEST_DATA "/../../packaging/portal/fylix.portal"),
@@ -386,6 +407,53 @@ void PortalTest::integrationToggleWritesFiles() {
     // Both changes restarted the portal (through the fake systemctl).
     QTRY_COMPARE(QFile(bin.filePath(QStringLiteral("calls"))).size(), qint64(2 * 46));
     qputenv("PATH", oldPath);
+}
+
+void PortalTest::dropFromArkExtracts() {
+    if (m_busAddress.isEmpty()) {
+        QSKIP("needs dbus-daemon");
+    }
+    FakeArk ark;
+    QVERIFY(QDBusConnection::sessionBus().registerObject(
+        QStringLiteral("/DndExtract/1"), &ark, QDBusConnection::ExportAllSlots));
+    QTemporaryDir folder;
+    FileBrowser browser(folder.path());
+    browser.resize(700, 450);
+    browser.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&browser));
+    QWidget* viewport = browser.activeView()->viewport();
+
+    // What Ark puts in the drag: no URLs, only where to ask for the files.
+    QMimeData data;
+    data.setData(QStringLiteral("application/x-kde-ark-dndextract-service"),
+                 QDBusConnection::sessionBus().baseService().toUtf8());
+    data.setData(QStringLiteral("application/x-kde-ark-dndextract-path"),
+                 QByteArrayLiteral("/DndExtract/1"));
+    const QPoint empty(400, 300);
+    QDragEnterEvent enter(
+        empty, Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(viewport, &enter);
+    QVERIFY(enter.isAccepted());
+    QDragMoveEvent move(
+        empty, Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(viewport, &move);
+    QVERIFY(move.isAccepted());
+    QDropEvent drop(empty, Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(viewport, &drop);
+    QVERIFY(drop.isAccepted());
+    QCOMPARE(drop.dropAction(), Qt::CopyAction);
+    QTRY_COMPARE(ark.folders, QStringList{folder.path()});
+
+    // A read-only folder refuses the drop.
+    QFile::setPermissions(folder.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+    if (!QFileInfo(folder.path()).isWritable()) { // root ignores permissions
+        QDragMoveEvent refused(empty, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &refused);
+        QVERIFY(!refused.isAccepted());
+    }
+    QFile::setPermissions(folder.path(),
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    QDBusConnection::sessionBus().unregisterObject(QStringLiteral("/DndExtract/1"));
 }
 
 QTEST_MAIN(PortalTest)

@@ -6,7 +6,7 @@
 
 **A fast, lightweight file manager for Linux, with themes, transparency and blur.**
 
-![Version 0.5.0](https://img.shields.io/badge/version-0.5.0-6e9bff)
+![Version 0.5.1](https://img.shields.io/badge/version-0.5.1-6e9bff)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3584e4)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Linux-555555?logo=linux&logoColor=white)
 ![Qt 6](https://img.shields.io/badge/Qt%206-C%2B%2B20-41cd52?logo=qt&logoColor=white)
@@ -171,6 +171,9 @@ Fylix is also used by other programs.
 Fylix uses the archive tools that are already on your system and picks the best one for each
 format. It does not bundle its own.
 
+Archives open in **Ark** work too: drag files or folders out of Ark onto a Fylix folder (or onto a
+folder inside it) and Ark extracts them there.
+
 | Format | Extract | Compress | Tools used (in order of preference) |
 |---|:-:|:-:|---|
 | **RAR** (`.rar`, `.cbr`, multi-part `.part1.rar`) | Yes | — | `unrar`, `7z`, `bsdtar` |
@@ -251,12 +254,12 @@ sudo apt install build-essential cmake ninja-build qt6-base-dev libqt6svg6 dpkg-
 git clone https://github.com/cyb3rl00m/fylix.git
 cd fylix
 bash packaging/debian/build.sh
-sudo apt install ./dist/fylix_0.5.0-1_*.deb
+sudo apt install ./dist/fylix_0.5.1-1_*.deb
 sudo apt install 7zip unrar plocate avahi-utils   # optional (unrar is in "multiverse"/"non-free")
 ```
 
 Or download the ready-made `.deb` from the [latest release](https://github.com/cyb3rl00m/fylix/releases/latest)
-(built on Ubuntu 24.04) and install it with `sudo apt install ./fylix_0.5.0-1_amd64.deb`.
+(built on Ubuntu 24.04) and install it with `sudo apt install ./fylix_0.5.1-1_amd64.deb`.
 
 GNOME and most other desktops already have gvfs for network shares; on KDE, install `kio-fuse`.
 

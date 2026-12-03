@@ -5,6 +5,14 @@ All notable changes to Fylix are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-03
+
+### Fixed
+
+- Dragging files out of Ark (zip, tar, rar and other archives) into a Fylix folder now extracts
+  them there. Ark's drag carries no file paths; Fylix now asks Ark to extract into the folder
+  under the pointer, as Dolphin does.
+
 ## [0.5.0] - 2026-12-02
 
 ### Added

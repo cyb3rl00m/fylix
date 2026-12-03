@@ -1,5 +1,5 @@
 pkgname=fylix
-pkgver=0.5.0
+pkgver=0.5.1
 pkgrel=1
 pkgdesc="A fast, lightweight Qt 6 file manager with built-in themes, transparency and blur"
 arch=('x86_64' 'aarch64')

@@ -19,6 +19,10 @@
 #include <QAction>
 #include <QClipboard>
 #include <QCursor>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -77,6 +81,38 @@ QStringList localPaths(const QMimeData* data) {
         }
     }
     return paths;
+}
+
+// Ark drags no files: it names its D-Bus object, and the drop target asks it
+// to extract the selected entries into the folder (as KIO does for Dolphin).
+const QString arkServiceMime = QStringLiteral("application/x-kde-ark-dndextract-service");
+const QString arkPathMime = QStringLiteral("application/x-kde-ark-dndextract-path");
+
+bool isArkDrag(const QMimeData* data) {
+    return data != nullptr && data->hasFormat(arkServiceMime) && data->hasFormat(arkPathMime);
+}
+
+void extractArkDrag(const QMimeData* data, const QString& folder, QWidget* parent) {
+    QDBusMessage call =
+        QDBusMessage::createMethodCall(QString::fromUtf8(data->data(arkServiceMime)),
+                                       QString::fromUtf8(data->data(arkPathMime)),
+                                       QStringLiteral("org.kde.ark.DndExtract"),
+                                       QStringLiteral("extractSelectedFilesTo"));
+    call << folder;
+    // Ark shows its own progress; only a failure to reach it is reported here.
+    auto* watcher =
+        new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call, 600000), parent);
+    QObject::connect(watcher, &QDBusPendingCallWatcher::finished, parent, [watcher, parent]() {
+        const QDBusPendingReply<> reply = *watcher;
+        if (reply.isError() && reply.error().type() != QDBusError::NoReply &&
+            reply.error().type() != QDBusError::Timeout) {
+            QMessageBox::warning(
+                parent,
+                QStringLiteral("Extraction Failed"),
+                QStringLiteral("Ark could not extract the files: %1").arg(reply.error().message()));
+        }
+        watcher->deleteLater();
+    });
 }
 
 } // namespace
@@ -1102,7 +1138,10 @@ bool FileBrowser::handleDragEvent(QAbstractItemView* view, QEvent* event) {
     switch (event->type()) {
     case QEvent::DragEnter: {
         auto* drag = static_cast<QDragEnterEvent*>(event);
-        if (localPaths(drag->mimeData()).isEmpty()) {
+        if (isArkDrag(drag->mimeData())) {
+            drag->setDropAction(Qt::CopyAction);
+            drag->accept();
+        } else if (localPaths(drag->mimeData()).isEmpty()) {
             drag->ignore();
         } else {
             drag->acceptProposedAction();
@@ -1111,8 +1150,13 @@ bool FileBrowser::handleDragEvent(QAbstractItemView* view, QEvent* event) {
     }
     case QEvent::DragMove: {
         auto* drag = static_cast<QDragMoveEvent*>(event);
-        const QStringList sources = localPaths(drag->mimeData());
         const QString target = dropTargetAt(view, drag->position().toPoint());
+        if (isArkDrag(drag->mimeData())) {
+            drag->setDropAction(Qt::CopyAction);
+            drag->setAccepted(QFileInfo(target).isWritable());
+            return true;
+        }
+        const QStringList sources = localPaths(drag->mimeData());
         // Never onto one of the dragged folders, nor into a read-only folder.
         if (sources.isEmpty() || sources.contains(target) || !QFileInfo(target).isWritable()) {
             drag->ignore();
@@ -1123,8 +1167,18 @@ bool FileBrowser::handleDragEvent(QAbstractItemView* view, QEvent* event) {
     }
     case QEvent::Drop: {
         auto* drop = static_cast<QDropEvent*>(event);
-        const QStringList sources = localPaths(drop->mimeData());
         const QString target = dropTargetAt(view, drop->position().toPoint());
+        if (isArkDrag(drop->mimeData())) {
+            if (!QFileInfo(target).isWritable()) {
+                drop->ignore();
+                return true;
+            }
+            drop->setDropAction(Qt::CopyAction);
+            drop->accept();
+            extractArkDrag(drop->mimeData(), target, this);
+            return true;
+        }
+        const QStringList sources = localPaths(drop->mimeData());
         if (sources.isEmpty() || sources.contains(target)) {
             drop->ignore();
             return true;
