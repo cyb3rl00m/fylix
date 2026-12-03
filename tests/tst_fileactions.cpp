@@ -107,6 +107,7 @@ class FileActionsTest final : public QObject {
     void initTestCase();
     void init();
     void fileMenuHasEverything();
+    void runMenuForPrograms();
     void folderAndArchiveMenus();
     void backgroundMenu();
     void keyboardCopyPasteDuplicate();
@@ -154,6 +155,47 @@ void FileActionsTest::initTestCase() {
 void FileActionsTest::init() {
     TestSupport::clearSettings();
     FileClipboard::clear();
+}
+
+void FileActionsTest::runMenuForPrograms() {
+    QTemporaryDir dir;
+    const QString log = dir.filePath(QStringLiteral("ran.txt"));
+    qputenv("FYLIX_RUN_LOG", QFile::encodeName(log));
+    write(dir.filePath(QStringLiteral("Tool.AppImage")),
+          "#!/bin/sh\necho ran > \"$FYLIX_RUN_LOG\"\n");
+    write(dir.filePath(QStringLiteral("notes.txt")), "hello");
+    FileBrowser browser(dir.path());
+    waitForRows(browser, 2);
+
+    select(browser, {QStringLiteral("notes.txt")});
+    QMenu textMenu;
+    browser.populateContextMenu(&textMenu, true);
+    QVERIFY(textMenu.findChild<QAction*>(QStringLiteral("runAction")) == nullptr);
+
+    select(browser, {QStringLiteral("Tool.AppImage")});
+    QMenu menu;
+    browser.populateContextMenu(&menu, true);
+    QCOMPARE(texts(&menu).constFirst(), QStringLiteral("Run"));
+
+    // Not executable yet: Cancel leaves it alone, then allowing it runs it.
+    TestSupport::respondToNext<QMessageBox>([](QMessageBox* box) { box->reject(); });
+    find(&menu, QStringLiteral("Run"))->trigger();
+    QVERIFY(!QFileInfo(dir.filePath(QStringLiteral("Tool.AppImage"))).isExecutable());
+    TestSupport::respondToNext<QMessageBox>([](QMessageBox* box) {
+        for (QAbstractButton* button : box->buttons()) {
+            if (button->text() == QStringLiteral("Make Executable and Run")) {
+                button->click();
+            }
+        }
+    });
+    find(&menu, QStringLiteral("Run"))->trigger();
+    QVERIFY(QFileInfo(dir.filePath(QStringLiteral("Tool.AppImage"))).isExecutable());
+    QTRY_COMPARE(read(log), QByteArray("ran\n"));
+
+    // Double-click runs it too (no app opens AppImages).
+    QFile::remove(log);
+    browser.openSelected();
+    QTRY_COMPARE(read(log), QByteArray("ran\n"));
 }
 
 void FileActionsTest::fileMenuHasEverything() {

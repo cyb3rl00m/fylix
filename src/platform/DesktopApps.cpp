@@ -894,6 +894,134 @@ bool openTerminal(const QString& directory, QString* error) {
     return startDetached(command, directory, error);
 }
 
+RunKind runKindOf(const QString& path) {
+    const QFileInfo info(path);
+    if (!info.isFile()) {
+        return RunKind::None;
+    }
+    static const QMimeDatabase database;
+    const QMimeType type = database.mimeTypeForName(mimeTypeOf(path));
+    const auto is = [&type](const char* name) { return type.inherits(QString::fromLatin1(name)); };
+    if (is("application/vnd.appimage") || is("application/x-iso9660-appimage") ||
+        info.suffix().compare(QLatin1String("appimage"), Qt::CaseInsensitive) == 0) {
+        return RunKind::AppImage;
+    }
+    if (is("application/x-java-archive")) {
+        return RunKind::Java;
+    }
+    if (is("application/x-ms-dos-executable") || is("application/x-msdownload") ||
+        is("application/x-msi") || is("application/x-ms-ne-executable")) {
+        return RunKind::Windows;
+    }
+    // Scripts first: shared-mime-info makes shell scripts a kind of executable.
+    if (is("application/x-shellscript") || is("text/x-python") || is("text/x-python3") ||
+        is("application/x-perl") || is("application/x-ruby")) {
+        return RunKind::Script;
+    }
+    if (is("application/x-executable") || is("application/x-pie-executable") ||
+        // PIE programs are often detected as shared libraries; real libraries
+        // are named *.so*.
+        (is("application/x-sharedlib") && !info.fileName().contains(QLatin1String(".so")))) {
+        return RunKind::Program;
+    }
+    // Any other executable text file with a "#!" line.
+    if (info.isExecutable() && is("text/plain")) {
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly) && file.read(2) == "#!") {
+            return RunKind::Script;
+        }
+    }
+    return RunKind::None;
+}
+
+QString runLabel(RunKind kind) {
+    switch (kind) {
+    case RunKind::Java:
+        return QStringLiteral("Run with Java");
+    case RunKind::Script:
+        return QStringLiteral("Run in Terminal");
+    case RunKind::Windows:
+        return QStringLiteral("Run with Wine");
+    case RunKind::Program:
+    case RunKind::AppImage:
+        return QStringLiteral("Run");
+    case RunKind::None:
+        break;
+    }
+    return {};
+}
+
+bool runNeedsExecutable(const QString& path) {
+    const RunKind kind = runKindOf(path);
+    return (kind == RunKind::Program || kind == RunKind::AppImage) &&
+           !QFileInfo(path).isExecutable();
+}
+
+QStringList runCommand(const QString& path, QString* error) {
+    const auto missing = [error](const QString& message) {
+        if (error != nullptr) {
+            *error = message;
+        }
+        return QStringList();
+    };
+    const QString file = QFileInfo(path).absoluteFilePath();
+    switch (runKindOf(path)) {
+    case RunKind::Program:
+    case RunKind::AppImage:
+        return {file};
+    case RunKind::Java:
+        if (QStandardPaths::findExecutable(QStringLiteral("java")).isEmpty()) {
+            return missing(QStringLiteral("Running .jar files needs Java. Install a Java runtime "
+                                          "(the jre-openjdk package on Arch and CachyOS)."));
+        }
+        return {QStringLiteral("java"), QStringLiteral("-jar"), file};
+    case RunKind::Windows:
+        if (QStandardPaths::findExecutable(QStringLiteral("wine")).isEmpty()) {
+            return missing(
+                QStringLiteral("Running Windows programs needs Wine. Install the wine package."));
+        }
+        if (QFileInfo(path).suffix().compare(QLatin1String("msi"), Qt::CaseInsensitive) == 0) {
+            return {QStringLiteral("wine"), QStringLiteral("msiexec"), QStringLiteral("/i"), file};
+        }
+        return {QStringLiteral("wine"), file};
+    case RunKind::Script: {
+        if (preferredTerminal() == nullptr) {
+            return missing(QStringLiteral(
+                "No terminal emulator was found. Install Konsole or another terminal."));
+        }
+        QStringList script{file};
+        if (!QFileInfo(path).isExecutable()) {
+            // Not executable: run it through its interpreter instead.
+            static const QMimeDatabase database;
+            const QMimeType type = database.mimeTypeForName(mimeTypeOf(path));
+            const QString interpreter =
+                type.inherits(QStringLiteral("text/x-python"))        ? QStringLiteral("python3")
+                : type.inherits(QStringLiteral("application/x-perl")) ? QStringLiteral("perl")
+                : type.inherits(QStringLiteral("application/x-ruby")) ? QStringLiteral("ruby")
+                                                                      : QStringLiteral("bash");
+            script.prepend(interpreter);
+        }
+        // Keep the terminal open after the script ends so its output can be read.
+        return wrapInTerminal(
+            QStringList{QStringLiteral("sh"),
+                        QStringLiteral("-c"),
+                        QStringLiteral("\"$@\"; status=$?; echo; printf 'Finished (exit code %s). "
+                                       "Press Enter to close.' \"$status\"; read _"),
+                        QStringLiteral("fylix-run")} +
+            script);
+    }
+    case RunKind::None:
+        break;
+    }
+    return missing(
+        QStringLiteral("\"%1\" is not a program Fylix can run.").arg(QFileInfo(path).fileName()));
+}
+
+bool run(const QString& path, QString* error) {
+    const QStringList command = runCommand(path, error);
+    return !command.isEmpty() && startDetached(command, QFileInfo(path).absolutePath(), error);
+}
+
 void reload() {
     cache() = Cache();
 }

@@ -461,6 +461,13 @@ void FileBrowser::openPath(const QString& target) {
             return;
         }
     }
+    // Programs and AppImages have no app to open them: run them.
+    if (const DesktopApps::RunKind kind = DesktopApps::runKindOf(path);
+        !app.isValid() &&
+        (kind == DesktopApps::RunKind::Program || kind == DesktopApps::RunKind::AppImage)) {
+        runFile(path);
+        return;
+    }
 
     // No application for archives: extracting them is the useful default.
     if (!app.isValid() && Archive::isArchive(path) && !Archive::extractorFor(path).isEmpty()) {
@@ -474,6 +481,47 @@ void FileBrowser::openPath(const QString& target) {
             QStringLiteral("Unable to Open File"),
             QStringLiteral("No application is set up to open \"%1\". Use Open With to pick one.")
                 .arg(info.fileName()));
+    }
+}
+
+void FileBrowser::runFile(const QString& path) {
+    if (DesktopApps::runNeedsExecutable(path)) {
+        QMessageBox box(
+            QMessageBox::Question,
+            QStringLiteral("Run Program"),
+            QStringLiteral("\"%1\" is not marked as executable. Make it executable and run it?\n\n"
+                           "Only run programs you trust.")
+                .arg(QFileInfo(path).fileName()),
+            QMessageBox::Cancel,
+            this);
+        QPushButton* allow =
+            box.addButton(QStringLiteral("Make Executable and Run"), QMessageBox::AcceptRole);
+        box.setDefaultButton(QMessageBox::Cancel);
+        box.exec();
+        if (box.clickedButton() != allow) {
+            return;
+        }
+        QFile file(path);
+        // Execute for everyone who can read it, like chmod +x.
+        QFileDevice::Permissions permissions =
+            file.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser;
+        if (permissions.testFlag(QFileDevice::ReadGroup)) {
+            permissions |= QFileDevice::ExeGroup;
+        }
+        if (permissions.testFlag(QFileDevice::ReadOther)) {
+            permissions |= QFileDevice::ExeOther;
+        }
+        if (!file.setPermissions(permissions)) {
+            QMessageBox::warning(this,
+                                 QStringLiteral("Run Program"),
+                                 QStringLiteral("Could not make \"%1\" executable: %2")
+                                     .arg(QFileInfo(path).fileName(), file.errorString()));
+            return;
+        }
+    }
+    QString error;
+    if (!DesktopApps::run(path, &error)) {
+        QMessageBox::warning(this, QStringLiteral("Run Program"), error);
     }
 }
 
@@ -690,6 +738,14 @@ void FileBrowser::populateContextMenu(QMenu* menu, bool onItems) {
             }
         });
     } else if (!anyFolder) {
+        if (const DesktopApps::RunKind kind = DesktopApps::runKindOf(selected.constFirst());
+            count == 1 && kind != DesktopApps::RunKind::None) {
+            QAction* run =
+                menu->addAction(Icons::icon(Icons::Name::Run), DesktopApps::runLabel(kind));
+            run->setObjectName(QStringLiteral("runAction"));
+            const QString path = selected.constFirst();
+            connect(run, &QAction::triggered, this, [this, path]() { runFile(path); });
+        }
         const DesktopApp preferred =
             DesktopApps::defaultFor(DesktopApps::mimeTypeOf(selected.constFirst()));
         if (preferred.isValid()) {

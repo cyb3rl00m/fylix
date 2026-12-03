@@ -5,6 +5,15 @@ All notable changes to Fylix are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-03
+
+### Added
+
+- **Run** in the right-click menu: AppImages and Linux programs (**Run**, also on double-click),
+  `.jar` files (**Run with Java**), shell/Python/Perl/Ruby scripts (**Run in Terminal**, which
+  stays open to show the output) and `.exe`/`.msi` files (**Run with Wine**). Files that are not
+  executable yet are made executable after asking. A missing Java, Wine or terminal is named.
+
 ## [0.5.1] - 2026-12-03
 
 ### Fixed

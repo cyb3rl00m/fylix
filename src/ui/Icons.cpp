@@ -314,6 +314,9 @@ void drawGlyph(QPainter& p, Name name) {
         poly({{12, 4.5}, {19.5, 13.5}, {4.5, 13.5}}, true);
         line(4.5, 18.5, 19.5, 18.5);
         break;
+    case Name::Run:
+        poly({{7, 4.5}, {19, 12}, {7, 19.5}}, true);
+        break;
     case Name::Window:
         roundRect(3, 4.5, 18, 15, 2.5);
         line(3, 9, 21, 9);

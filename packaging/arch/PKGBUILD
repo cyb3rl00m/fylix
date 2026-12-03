@@ -1,5 +1,5 @@
 pkgname=fylix
-pkgver=0.5.1
+pkgver=0.6.0
 pkgrel=1
 pkgdesc="A fast, lightweight Qt 6 file manager with built-in themes, transparency and blur"
 arch=('x86_64' 'aarch64')
@@ -17,7 +17,9 @@ optdepends=('7zip: 7z archives, encrypted archives and password-protected compre
             'sshfs: SFTP without kio-fuse or gvfs'
             'plocate: instant searches everywhere'
             'avahi: find servers on the network'
-            'xdg-desktop-portal: Fylix as the save and open dialog of other apps')
+            'xdg-desktop-portal: Fylix as the save and open dialog of other apps'
+            'jre-openjdk: Run with Java for .jar files'
+            'wine: Run with Wine for .exe and .msi files')
 makedepends=('cmake' 'ninja')
 source=()
 sha256sums=()

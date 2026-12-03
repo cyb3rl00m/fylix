@@ -63,6 +63,7 @@ enum class Name {
     Redo,
     Eject,
     Window,
+    Run,
 };
 
 [[nodiscard]] QIcon icon(Name name);

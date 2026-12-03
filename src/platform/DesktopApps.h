@@ -56,6 +56,21 @@ bool launchCommand(const QString& commandLine, const QStringList& paths, QString
 [[nodiscard]] QString terminal();
 bool openTerminal(const QString& directory, QString* error = nullptr);
 
+// Running a file itself: programs, AppImages, Java archives, scripts and
+// Windows programs.
+enum class RunKind { None, Program, AppImage, Java, Script, Windows };
+[[nodiscard]] RunKind runKindOf(const QString& path);
+// The context menu text: "Run", "Run with Java", "Run in Terminal", "Run with Wine".
+[[nodiscard]] QString runLabel(RunKind kind);
+// Programs and AppImages need the executable permission before they can run.
+[[nodiscard]] bool runNeedsExecutable(const QString& path);
+// The command Run starts. Empty with *error set when a tool (java, wine, a
+// terminal) is missing.
+[[nodiscard]] QStringList runCommand(const QString& path, QString* error = nullptr);
+// Starts the file in its own folder. Scripts open in a terminal that stays
+// open until Enter is pressed, so their output can be read.
+bool run(const QString& path, QString* error = nullptr);
+
 // Forget cached data (tests change XDG directories).
 void reload();
 

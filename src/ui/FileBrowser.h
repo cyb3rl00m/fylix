@@ -144,6 +144,9 @@ class FileBrowser final : public QWidget {
     void openSelected();
     void openSelectedWith(const DesktopApp& app);
     void openSelectedWithOther();
+    // Runs a program, AppImage, .jar, script or Windows program. Offers to
+    // make programs and AppImages executable first.
+    void runFile(const QString& path);
     void openTerminal();
     void showProperties();
     void showFolderProperties();

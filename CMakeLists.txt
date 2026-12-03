@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(Fylix
-    VERSION 0.5.1
+    VERSION 0.6.0
     DESCRIPTION "A modern, lightweight Linux file manager"
     LANGUAGES CXX
 )

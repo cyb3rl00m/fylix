@@ -6,7 +6,7 @@
 
 **A fast, lightweight file manager for Linux, with themes, transparency and blur.**
 
-![Version 0.5.1](https://img.shields.io/badge/version-0.5.1-6e9bff)
+![Version 0.6.0](https://img.shields.io/badge/version-0.6.0-6e9bff)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3584e4)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Linux-555555?logo=linux&logoColor=white)
 ![Qt 6](https://img.shields.io/badge/Qt%206-C%2B%2B20-41cd52?logo=qt&logoColor=white)
@@ -143,6 +143,19 @@ Right-click files for **Open with** your default app, **Open With** any other in
 **Extract** and **Properties**. Folders also get **Open in New Tab** and **Open Terminal Here**.
 Hold **Shift** while opening the menu to also see **Delete Permanently**.
 
+Programs get a **Run** entry at the top:
+
+| File | Menu entry | What runs |
+|---|---|---|
+| AppImages, Linux programs | **Run** (also on double-click) | the file itself |
+| `.jar` | **Run with Java** | `java -jar file.jar` (needs a Java runtime, e.g. `jre-openjdk`) |
+| Shell, Python, Perl, Ruby scripts | **Run in Terminal** | the script in a terminal that stays open until you press Enter |
+| `.exe`, `.msi` | **Run with Wine** | `wine file.exe` / `wine msiexec /i file.msi` |
+
+Everything runs in the file's own folder. A downloaded AppImage or program is not executable yet:
+Fylix asks once and marks it executable (like `chmod +x`) before running it. Only run programs you
+trust.
+
 Right-click empty space for **Create New** (folder, text file, empty file, anything in your
 Templates folder, or a link), **Paste**, **Select All**, **View**, **Open Terminal Here**,
 **Refresh** and the folder's **Properties**.
@@ -254,12 +267,12 @@ sudo apt install build-essential cmake ninja-build qt6-base-dev libqt6svg6 dpkg-
 git clone https://github.com/cyb3rl00m/fylix.git
 cd fylix
 bash packaging/debian/build.sh
-sudo apt install ./dist/fylix_0.5.1-1_*.deb
+sudo apt install ./dist/fylix_0.6.0-1_*.deb
 sudo apt install 7zip unrar plocate avahi-utils   # optional (unrar is in "multiverse"/"non-free")
 ```
 
 Or download the ready-made `.deb` from the [latest release](https://github.com/cyb3rl00m/fylix/releases/latest)
-(built on Ubuntu 24.04) and install it with `sudo apt install ./fylix_0.5.1-1_amd64.deb`.
+(built on Ubuntu 24.04) and install it with `sudo apt install ./fylix_0.6.0-1_amd64.deb`.
 
 GNOME and most other desktops already have gvfs for network shares; on KDE, install `kio-fuse`.
 

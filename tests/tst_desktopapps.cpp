@@ -42,6 +42,7 @@ class DesktopAppsTest final : public QObject {
     void intersectsForSeveralFiles();
     void savesDefaults();
     void launchesWithFiles();
+    void runsFiles();
 
   private:
     void app(const QString& id, const QByteArray& body, const QString& dir = QString());
@@ -305,6 +306,90 @@ void DesktopAppsTest::launchesWithFiles() {
     QVERIFY(
         !DesktopApps::launchCommand(QStringLiteral("definitely-not-installed-xyz"), files, &error));
     QVERIFY(error.contains(QStringLiteral("not installed")));
+}
+
+void DesktopAppsTest::runsFiles() {
+    using DesktopApps::RunKind;
+    QTemporaryDir dir;
+    const QString log = dir.filePath(QStringLiteral("ran.txt"));
+    qputenv("FYLIX_RUN_LOG", QFile::encodeName(log));
+
+    const QString appImage = dir.filePath(QStringLiteral("Tool-x86_64.AppImage"));
+    write(appImage, "#!/bin/sh\npwd > \"$FYLIX_RUN_LOG\"\n");
+    QVERIFY(QFile::setPermissions(appImage, QFile::ReadOwner | QFile::WriteOwner));
+    const QString jar = dir.filePath(QStringLiteral("game.jar"));
+    write(jar, QByteArray("PK\x03\x04", 4) + QByteArray(40, '\0'));
+    const QString exe = dir.filePath(QStringLiteral("setup.exe"));
+    write(exe, "MZ" + QByteArray(200, '\0'));
+    const QString msi = dir.filePath(QStringLiteral("setup.msi"));
+    write(msi, QByteArray(64, '\0'));
+    const QString script = dir.filePath(QStringLiteral("build.sh"));
+    write(script, "#!/bin/sh\necho hi\n");
+    const QString program = dir.filePath(QStringLiteral("program"));
+    QVERIFY(QFile::copy(QStandardPaths::findExecutable(QStringLiteral("true")), program));
+    const QString notes = dir.filePath(QStringLiteral("notes.txt"));
+    write(notes, "just text");
+
+    QCOMPARE(DesktopApps::runKindOf(appImage), RunKind::AppImage);
+    QCOMPARE(DesktopApps::runKindOf(jar), RunKind::Java);
+    QCOMPARE(DesktopApps::runKindOf(exe), RunKind::Windows);
+    QCOMPARE(DesktopApps::runKindOf(msi), RunKind::Windows);
+    QCOMPARE(DesktopApps::runKindOf(script), RunKind::Script);
+    QCOMPARE(DesktopApps::runKindOf(program), RunKind::Program);
+    // A downloaded program has no executable permission yet; a library is not a program.
+    QVERIFY(QFile::setPermissions(program, QFile::ReadOwner | QFile::WriteOwner));
+    QCOMPARE(DesktopApps::runKindOf(program), RunKind::Program);
+    QVERIFY(DesktopApps::runNeedsExecutable(program));
+    const QString library = dir.filePath(QStringLiteral("libthing.so.1"));
+    QVERIFY(QFile::copy(program, library));
+    QCOMPARE(DesktopApps::runKindOf(library), RunKind::None);
+    QCOMPARE(DesktopApps::runKindOf(notes), RunKind::None);
+    QCOMPARE(DesktopApps::runKindOf(dir.path()), RunKind::None);
+    QCOMPARE(DesktopApps::runLabel(RunKind::Java), QStringLiteral("Run with Java"));
+
+    // An AppImage must be made executable first; then it runs in its folder.
+    QVERIFY(DesktopApps::runNeedsExecutable(appImage));
+    QVERIFY(!DesktopApps::runNeedsExecutable(jar));
+    QVERIFY(
+        QFile::setPermissions(appImage, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    QVERIFY(!DesktopApps::runNeedsExecutable(appImage));
+    QString error;
+    QVERIFY2(DesktopApps::run(appImage, &error), qPrintable(error));
+    QTRY_VERIFY(QFileInfo(log).size() > 0);
+    QFile ran(log);
+    QVERIFY(ran.open(QIODevice::ReadOnly));
+    QCOMPARE(QString::fromUtf8(ran.readAll().trimmed()), QFileInfo(dir.path()).canonicalFilePath());
+
+    // Missing tools are named; present ones are used.
+    QTemporaryDir bin;
+    const QByteArray oldPath = qgetenv("PATH");
+    const QByteArray oldTerminal = qgetenv("TERMINAL");
+    qputenv("PATH", QFile::encodeName(bin.path()));
+    qunsetenv("TERMINAL");
+    QVERIFY(DesktopApps::runCommand(jar, &error).isEmpty());
+    QVERIFY(error.contains(QStringLiteral("Java")));
+    QVERIFY(DesktopApps::runCommand(exe, &error).isEmpty());
+    QVERIFY(error.contains(QStringLiteral("Wine")));
+    QVERIFY(DesktopApps::runCommand(script, &error).isEmpty());
+    QVERIFY(error.contains(QStringLiteral("terminal")));
+    QVERIFY(!DesktopApps::run(notes, &error));
+    for (const char* tool : {"java", "wine", "konsole"}) {
+        const QString path = bin.filePath(QString::fromLatin1(tool));
+        write(path, "#!/bin/sh\n");
+        QVERIFY(QFile::setPermissions(path, QFile::ReadOwner | QFile::ExeOwner));
+    }
+    QCOMPARE(DesktopApps::runCommand(jar),
+             (QStringList{QStringLiteral("java"), QStringLiteral("-jar"), jar}));
+    QCOMPARE(DesktopApps::runCommand(exe), (QStringList{QStringLiteral("wine"), exe}));
+    QCOMPARE(DesktopApps::runCommand(msi),
+             (QStringList{
+                 QStringLiteral("wine"), QStringLiteral("msiexec"), QStringLiteral("/i"), msi}));
+    // A script without the executable permission goes through its interpreter, in a terminal.
+    const QStringList terminal = DesktopApps::runCommand(script);
+    QCOMPARE(terminal.mid(0, 2), (QStringList{QStringLiteral("konsole"), QStringLiteral("-e")}));
+    QCOMPARE(terminal.mid(terminal.size() - 2), (QStringList{QStringLiteral("bash"), script}));
+    qputenv("PATH", oldPath);
+    qputenv("TERMINAL", oldTerminal);
 }
 
 QTEST_MAIN(DesktopAppsTest)
